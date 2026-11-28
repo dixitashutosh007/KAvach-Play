@@ -15,33 +15,38 @@ interface WeekendBucket {
   weekday: Match[];
 }
 
-function parseYmd(raw: string): { y: number; m: number; d: number; key: string } | null {
+function isValidCalendarDate(y: number, m: number, d: number): boolean {
+  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return false;
+  if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+export function parseYmd(raw: string): { y: number; m: number; d: number; key: string } | null {
   if (!raw) return null;
   const trimmed = String(raw).trim();
-  if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
-    const [yStr, mStr, dStr] = trimmed.slice(0, 10).split("-");
-    const y = Number(yStr);
-    const m = Number(mStr);
-    const d = Number(dStr);
-    if (Number.isInteger(y) && Number.isInteger(m) && Number.isInteger(d)) {
-      return { y, m, d, key: `${yStr}-${mStr}-${dStr}` };
-    }
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})(?:$|T)/.exec(trimmed);
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]);
+    const d = Number(isoMatch[3]);
+    if (!isValidCalendarDate(y, m, d)) return null;
+    return { y, m, d, key: `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}` };
   }
   const ddmmyyyy = dbToInputDate(raw);
-  const slashParts = ddmmyyyy.split("/");
-  if (slashParts.length === 3) {
-    const d = Number(slashParts[0]);
-    const m = Number(slashParts[1]);
-    const y = Number(slashParts[2]);
-    if (Number.isInteger(y) && Number.isInteger(m) && Number.isInteger(d)) {
-      const key = `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-      return { y, m, d, key };
-    }
+  const slashMatch = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(ddmmyyyy);
+  if (slashMatch) {
+    const d = Number(slashMatch[1]);
+    const m = Number(slashMatch[2]);
+    const y = Number(slashMatch[3]);
+    if (!isValidCalendarDate(y, m, d)) return null;
+    const key = `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    return { y, m, d, key };
   }
   return null;
 }
 
-function weekendBucketForDate(y: number, m: number, d: number): {
+export function weekendBucketForDate(y: number, m: number, d: number): {
   weekendKey: string;
   dayRole: "sat" | "sun" | "weekday";
   satDate: Date;
