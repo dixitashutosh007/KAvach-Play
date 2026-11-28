@@ -10,6 +10,7 @@ import {
   ChevronDown,
   AlertCircle,
   Filter,
+  LayoutList,
 } from "lucide-react";
 import type { Match, MatchPayment, Ground, Player, Tournament } from "@/lib/types";
 import { useStore } from "@/hooks/useStore";
@@ -40,6 +41,7 @@ import { resolveMatchCaptain } from "@/lib/match-captain";
 import { MatchesLoadError } from "./MatchesLoadError";
 import { PlayerMatchDetailModal } from "./PlayerMatchDetailModal";
 import { MatchDateSelector } from "./AdminMatchDateList";
+import { WeekendCalendarGrid } from "./WeekendCalendarGrid";
 
 export interface PlayerMatchCenterProps {
   store: ReturnType<typeof useStore>;
@@ -96,6 +98,7 @@ export function PlayerMatchCenter({
   // Regular-listing filter: exactly All / Upcoming / Past. Plain component
   // state (defaults to All on each visit); independent of the calendar.
   const [matchFilter, setMatchFilter] = useState<MatchListFilter>("all");
+  const [playerViewMode, setPlayerViewMode] = useState<"list" | "calendar">("list");
   const [updatingMatchId, setUpdatingMatchId] = useState<string | null>(null);
   const [optimisticAvailability, setOptimisticAvailability] = useState<
     Record<string, "Playing" | "Maybe" | "Out">
@@ -504,7 +507,7 @@ export function PlayerMatchCenter({
       )}
 
       {/* Header & match filter */}
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex flex-col gap-1">
           <h1 className="text-xl sm:text-2xl font-black font-heading tracking-tight text-text-primary">
             Match Schedule
@@ -513,7 +516,44 @@ export function PlayerMatchCenter({
             Track club fixtures and mark your availability.
           </p>
         </div>
-        <MatchFilterSelect value={matchFilter} onChange={setMatchFilter} />
+        <div className="flex items-center gap-2 flex-wrap">
+          <div
+            role="group"
+            aria-label="Match schedule view"
+            data-testid="player-match-view-toggle"
+            className="inline-flex items-center p-0.5 rounded-xl bg-surface-hover border border-border"
+          >
+            <button
+              type="button"
+              data-testid="player-view-list-btn"
+              onClick={() => setPlayerViewMode("list")}
+              aria-pressed={playerViewMode === "list"}
+              className={`min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${
+                playerViewMode === "list"
+                  ? "bg-surface text-text-primary shadow-xs"
+                  : "text-text-secondary hover:text-text-primary"
+              }`}
+            >
+              <LayoutList className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>List</span>
+            </button>
+            <button
+              type="button"
+              data-testid="player-view-calendar-btn"
+              onClick={() => setPlayerViewMode("calendar")}
+              aria-pressed={playerViewMode === "calendar"}
+              className={`min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${
+                playerViewMode === "calendar"
+                  ? "bg-[#A30F2D] text-white shadow-xs"
+                  : "text-text-secondary hover:text-text-primary"
+              }`}
+            >
+              <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Weekend Calendar</span>
+            </button>
+          </div>
+          <MatchFilterSelect value={matchFilter} onChange={setMatchFilter} />
+        </div>
       </div>
 
       <MatchesLoadError message={store.matchesError} />
@@ -544,22 +584,50 @@ export function PlayerMatchCenter({
       {/* Monthly date selector + selected-date panel (a contextual preview of
           one date). Fed only with the matches this player may see. It never
           changes the regular listing below, and the filter never clears it. */}
-      <MatchDateSelector
-        variant="player"
-        storageKeyPrefix="playerMatches"
-        matches={grouped.allEligible}
-        loaded={store.isLoaded !== false}
-        renderMatchCard={(match, idx) => renderPlayerCard(match, idx, { canRsvp: upcomingIds.has(match.id) })}
-      />
+      {playerViewMode === "list" && (
+        <>
+          <MatchDateSelector
+            variant="player"
+            storageKeyPrefix="playerMatches"
+            matches={grouped.allEligible}
+            loaded={store.isLoaded !== false}
+            renderMatchCard={(match, idx) => renderPlayerCard(match, idx, { canRsvp: upcomingIds.has(match.id) })}
+          />
 
-      {/* Divider between the date preview and the regular listing */}
-      <div className="flex items-center gap-3 pt-1" role="separator" aria-hidden="true" data-testid="listing-divider">
-        <span className="h-px flex-1 bg-border" />
-        <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-text-muted">Match list</span>
-        <span className="h-px flex-1 bg-border" />
-      </div>
+          {/* Divider between the date preview and the regular listing */}
+          <div className="flex items-center gap-3 pt-1" role="separator" aria-hidden="true" data-testid="listing-divider">
+            <span className="h-px flex-1 bg-border" />
+            <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-text-muted">Match list</span>
+            <span className="h-px flex-1 bg-border" />
+          </div>
+        </>
+      )}
 
-      {/* Regular listing (driven only by the filter and search) */}
+      {playerViewMode === "calendar" ? (
+        <WeekendCalendarGrid
+          matches={
+            matchFilter === "upcoming"
+              ? filteredUpcoming
+              : matchFilter === "past"
+                ? filteredPast
+                : [...filteredUpcoming, ...filteredPast]
+          }
+          grounds={store.grounds || []}
+          tournaments={store.tournaments || []}
+          availabilityByMatch={new Map(
+            grouped.allEligible.map((m) => {
+              const st =
+                optimisticAvailability[m.id] ||
+                derivePlayerAvailability(mePlayer, m, store.payments).status;
+              const mapped: "available" | "unavailable" | "none" =
+                st === "Playing" ? "available" : st === "Out" ? "unavailable" : "none";
+              return [m.id, mapped];
+            }),
+          )}
+          onSelectMatch={(m) => handleOpenMatch(m.id)}
+        />
+      ) : (
+      /* Regular listing (driven only by the filter and search) */
       <section aria-labelledby="regular-listing-heading" data-testid="regular-match-listing" data-filter={matchFilter} className="space-y-4">
         <h2 id="regular-listing-heading" className="text-base sm:text-lg font-black font-heading tracking-tight text-text-primary">
           {MATCH_FILTER_LABEL[matchFilter]}
@@ -627,6 +695,7 @@ export function PlayerMatchCenter({
           </section>
         )}
       </section>
+      )}
     </div>
   );
 }

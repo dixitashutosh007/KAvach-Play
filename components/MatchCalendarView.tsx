@@ -229,7 +229,7 @@ export const MatchCalendarView: FC<MatchCalendarViewProps> = ({
   }
 
   return (
-    <div className="space-y-8 pb-12 mt-4 text-left">
+    <div data-testid="admin-weekend-calendar" className="space-y-8 pb-12 mt-4 text-left">
       {isAdmin && (
         <div className="bg-surface p-4 rounded-xl flex flex-wrap gap-4 items-center">
           <div className="flex-1 min-w-[200px]">

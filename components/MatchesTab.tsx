@@ -182,6 +182,8 @@ export function MatchesTab({
   const [selectedMatch, setSelectedMatch] = useState<Match | null>(null);
   const [playerFilter, setPlayerFilter] = useState<"all" | "upcoming" | "past" | "abandoned">("all");
   const [playerSearch, setPlayerSearch] = useState<string>("");
+  const [adminFilter, setAdminFilter] = useState<"all" | "upcoming" | "past" | "tentative">("all");
+  const [adminSearch, setAdminSearch] = useState<string>("");
   // List View is the default; the chosen view is remembered for this tab
   // session (same convention as other Match Centre UI state). A deep link to
   // the calendar still opens the calendar.
@@ -1367,29 +1369,62 @@ export function MatchesTab({
               </h2>
               <div className="flex items-center gap-2 shrink-0">
                 {!isAdding && (
-                  <label className="relative inline-flex items-center" data-testid="match-view-select-wrap">
-                    <span className="sr-only">Match Centre view</span>
-                    {activeView === "calendar" ? (
-                      <Calendar className="pointer-events-none absolute left-2.5 w-4 h-4 text-brand" aria-hidden="true" />
-                    ) : activeView === "sheet" ? (
-                      <Table2 className="pointer-events-none absolute left-2.5 w-4 h-4 text-brand" aria-hidden="true" />
-                    ) : (
-                      <LayoutList className="pointer-events-none absolute left-2.5 w-4 h-4 text-brand" aria-hidden="true" />
-                    )}
-                    <select
-                      value={activeView}
-                      onChange={(e) => setViewMode(e.target.value as MatchViewMode)}
-                      data-testid="match-view-select"
-                      className="appearance-none h-10 pl-8 pr-7 sm:pl-9 sm:pr-9 rounded-xl border border-border bg-surface text-[13px] sm:text-sm font-bold text-text-primary shadow-xs cursor-pointer hover:border-brand/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                  <>
+                    {/* Desktop segmented view tabs */}
+                    <div
+                      role="group"
+                      aria-label="Match Centre view"
+                      data-testid="match-view-tabs"
+                      className="hidden md:inline-flex items-center p-0.5 rounded-xl bg-surface-hover border border-border"
                     >
-                      {MATCH_VIEW_OPTIONS.filter((o) => o.value !== "sheet" || isSuperAdmin).map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2 sm:right-3 w-4 h-4 text-text-muted" aria-hidden="true" />
-                  </label>
+                      {MATCH_VIEW_OPTIONS.filter((o) => o.value !== "sheet" || isSuperAdmin).map((o) => {
+                        const active = activeView === o.value;
+                        const Icon = o.value === "calendar" ? Calendar : o.value === "sheet" ? Table2 : LayoutList;
+                        return (
+                          <button
+                            key={o.value}
+                            type="button"
+                            data-testid={`match-view-tab-${o.value}`}
+                            aria-pressed={active}
+                            onClick={() => setViewMode(o.value)}
+                            className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${
+                              active
+                                ? "bg-[#A30F2D] text-white shadow-xs"
+                                : "text-text-secondary hover:text-text-primary"
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{o.value === "calendar" ? "Weekend Calendar" : o.label.replace(" View", "")}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Mobile compact view dropdown */}
+                    <label className="relative inline-flex items-center md:hidden" data-testid="match-view-select-wrap">
+                      <span className="sr-only">Match Centre view</span>
+                      {activeView === "calendar" ? (
+                        <Calendar className="pointer-events-none absolute left-2.5 w-4 h-4 text-brand" aria-hidden="true" />
+                      ) : activeView === "sheet" ? (
+                        <Table2 className="pointer-events-none absolute left-2.5 w-4 h-4 text-brand" aria-hidden="true" />
+                      ) : (
+                        <LayoutList className="pointer-events-none absolute left-2.5 w-4 h-4 text-brand" aria-hidden="true" />
+                      )}
+                      <select
+                        value={activeView}
+                        onChange={(e) => setViewMode(e.target.value as MatchViewMode)}
+                        data-testid="match-view-select"
+                        className="appearance-none h-10 pl-8 pr-7 sm:pl-9 sm:pr-9 rounded-xl border border-border bg-surface text-[13px] sm:text-sm font-bold text-text-primary shadow-xs cursor-pointer hover:border-brand/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                      >
+                        {MATCH_VIEW_OPTIONS.filter((o) => o.value !== "sheet" || isSuperAdmin).map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute right-2 sm:right-3 w-4 h-4 text-text-muted" aria-hidden="true" />
+                    </label>
+                  </>
                 )}
                 {isAdmin && (
                   <button
@@ -1843,8 +1878,22 @@ export function MatchesTab({
                 const pastCutoff = new Date(now);
                 pastCutoff.setDate(pastCutoff.getDate() - 10);
 
-                const pastMatches = allMatches.filter(m => getMatchDate(m) < pastCutoff).sort((a,b) => getMatchDate(b).getTime() - getMatchDate(a).getTime());
-                const upcomingMatches = allMatches.filter(m => getMatchDate(m) >= pastCutoff).sort((a,b) => getMatchDate(a).getTime() - getMatchDate(b).getTime());
+                const qAdmin = adminSearch.trim().toLowerCase();
+                const filteredAdminMatches = allMatches.filter((m) => {
+                  if (adminFilter === "upcoming" && (getMatchDate(m) < pastCutoff || (m.result && m.result !== "Pending"))) return false;
+                  if (adminFilter === "past" && getMatchDate(m) >= pastCutoff) return false;
+                  if (adminFilter === "tentative" && !m.isTentative) return false;
+                  if (qAdmin) {
+                    const groundName = store.grounds.find((g) => g.id === m.groundId)?.name?.toLowerCase() || "";
+                    const opp = (m.opponent || "").toLowerCase();
+                    const tournName = store.tournaments.find((tt) => tt.id === m.tournamentId)?.name?.toLowerCase() || "";
+                    if (!opp.includes(qAdmin) && !groundName.includes(qAdmin) && !tournName.includes(qAdmin)) return false;
+                  }
+                  return true;
+                });
+
+                const pastMatches = filteredAdminMatches.filter(m => getMatchDate(m) < pastCutoff).sort((a,b) => getMatchDate(b).getTime() - getMatchDate(a).getTime());
+                const upcomingMatches = filteredAdminMatches.filter(m => getMatchDate(m) >= pastCutoff).sort((a,b) => getMatchDate(a).getTime() - getMatchDate(b).getTime());
 
                 const upcomingNear = upcomingMatches.filter(m => {
                    const date = getMatchDate(m);
@@ -1921,7 +1970,46 @@ export function MatchesTab({
                         setIsAdding(true);
                       }}
                     />
-                    <section aria-labelledby="all-matches-heading" data-testid="regular-match-list">
+                    <section aria-labelledby="all-matches-heading" data-testid="regular-match-list" className="space-y-3">
+                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 bg-surface p-3 rounded-2xl border border-border shadow-xs">
+                        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0">
+                          {(
+                            [
+                              { key: "all", label: `All (${allMatches.length})` },
+                              { key: "upcoming", label: "Upcoming" },
+                              { key: "past", label: "Past" },
+                              { key: "tentative", label: "Tentative" },
+                            ] as const
+                          ).map((tab) => (
+                            <button
+                              key={tab.key}
+                              type="button"
+                              data-testid={`admin-match-filter-${tab.key}`}
+                              aria-pressed={adminFilter === tab.key}
+                              onClick={() => setAdminFilter(tab.key)}
+                              className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition ${
+                                adminFilter === tab.key
+                                  ? "bg-[#A30F2D] text-white shadow-xs"
+                                  : "bg-surface-hover text-text-secondary hover:text-text-primary"
+                              }`}
+                            >
+                              {tab.label}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="relative min-w-[220px]">
+                          <Search className="w-4 h-4 text-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            data-testid="admin-match-search-input"
+                            aria-label="Search matches by opponent, ground, or tournament"
+                            placeholder="Search opponent, ground, tournament..."
+                            value={adminSearch}
+                            onChange={(e) => setAdminSearch(e.target.value)}
+                            className="w-full min-h-[38px] text-xs pl-9 pr-3 py-1.5 bg-surface-hover rounded-xl border border-border focus:outline-none focus:ring-2 focus:ring-brand/30"
+                          />
+                        </div>
+                      </div>
                       <h3 id="all-matches-heading" className="mb-3 text-sm font-bold uppercase tracking-wider text-text-primary font-heading">
                         All Matches
                       </h3>
