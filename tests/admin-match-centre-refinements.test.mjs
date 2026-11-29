@@ -224,36 +224,36 @@ describe("List View: regular listing always visible", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-describe("Calendar Sync toolbar (mobile grid, desktop row)", () => {
+describe("Calendar Sync toolbar (secondary, collapsed; three sync actions on one row)", () => {
   const tb = src("components/MatchToolbar.tsx");
   const tag = (id) => tb.slice(tb.lastIndexOf("<", tb.indexOf(`data-testid="${id}"`)), tb.indexOf(">", tb.indexOf(`data-testid="${id}"`) + 40));
-  it("desktop (DOM) order: Sync → Check → View | Export → Reset", () => {
-    const order = ["cal-sync", "cal-check", "cal-view", "cal-export", "cal-reset"].map((id) => tb.indexOf(`data-testid="${id}"`));
-    assert.ok(order.every((i) => i > 0));
-    assert.deepEqual([...order].sort((a, b) => a - b), order);
-    assert.match(tb, /grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center/);
+  it("is a collapsed disclosure (closed by default) placed below the match views", () => {
+    assert.match(tb, /<details\s+data-testid="calendar-tools"/);
+    assert.doesNotMatch(tb, /<details[^>]*\bopen\b/);
+    assert.match(tb, /<summary[^>]*min-h-\[44px\]/);
+    const tab = src("components/MatchesTab.tsx");
+    assert.equal((tab.match(/<MatchToolbar store=\{store\} \/>/g) || []).length, 1);
+    assert.ok(tab.indexOf("<MatchToolbar store={store} />") > tab.indexOf("<MatchCalendarView"), "toolbar sits after the match views");
   });
-  it("mobile order: Sync full width, then Check | Reset, then View | Export", () => {
-    assert.match(tag("cal-sync"), /col-span-2 order-1 sm:order-none/);
-    assert.match(tag("cal-check"), /order-2 sm:order-none/);
-    assert.match(tag("cal-reset"), /order-3 sm:order-none/);
-    assert.match(tag("cal-view"), /order-4 sm:order-none/);
-    assert.match(tag("cal-export"), /order-5 sm:order-none/);
+  it("Sync, Check and Reset share one 3-column row on mobile (one row on desktop)", () => {
+    assert.match(tb, /className="grid grid-cols-3 gap-2 sm:flex sm:items-center" data-testid="calendar-sync-toolbar"/);
+    const row = tb.slice(tb.indexOf('data-testid="calendar-sync-toolbar"'), tb.indexOf("Secondary links"));
+    for (const id of ["cal-sync", "cal-check", "cal-reset"]) assert.ok(row.includes(`data-testid="${id}"`), id);
+    assert.ok(!row.includes('data-testid="cal-view"') && !row.includes('data-testid="cal-export"'));
   });
-  it("hierarchy: filled scarlet primary, outlined scarlet Check, restrained red Reset; labels truncate", () => {
-    assert.match(tag("cal-sync"), /bg-brand[^"]*text-white/);
+  it("hierarchy and touch size: scarlet primary, outlined Check, restrained red Reset; 44px; accessible names", () => {
+    assert.match(tb, /h-11 min-w-0/);
+    assert.match(tag("cal-sync"), /aria-label="Sync matches to Google Calendar"[\s\S]*bg-brand[^"]*text-white/);
     assert.match(tag("cal-check"), /border-brand\/40[^"]*text-brand/);
     assert.match(tag("cal-reset"), /border-red-200[^"]*text-red-700/);
-    assert.match(tb, /h-11 sm:h-9 min-w-0/);
-    assert.ok((tb.match(/<span className="truncate">/g) || []).length >= 5);
   });
   it("labels, icons and handlers stay paired", () => {
     const btn = (id) => tb.slice(tb.lastIndexOf("<", tb.indexOf(`data-testid="${id}"`)), tb.indexOf("</", tb.indexOf(`data-testid="${id}"`) + 200) + 12);
-    assert.match(btn("cal-sync"), /onClick=\{handleResync\}[\s\S]*CalendarCheck[\s\S]*Sync to Calendar/);
-    assert.match(btn("cal-check"), /onClick=\{handleCheckSync\}[\s\S]*RefreshCw[\s\S]*Check Sync/);
+    assert.match(btn("cal-sync"), /onClick=\{handleResync\}[\s\S]*CalendarCheck[\s\S]*Sync/);
+    assert.match(btn("cal-check"), /onClick=\{handleCheckSync\}[\s\S]*RefreshCw[\s\S]*Check/);
     assert.match(btn("cal-view"), /href=\{calendarUrl\}[\s\S]*ExternalLink[\s\S]*View Calendar/);
     assert.match(btn("cal-export"), /onClick=\{handleExport\}[\s\S]*Download[\s\S]*Export Schedule/);
-    assert.match(btn("cal-reset"), /onClick=\{requestPurge\}[\s\S]*Trash2[\s\S]*Reset Calendar/);
+    assert.match(btn("cal-reset"), /onClick=\{requestPurge\}[\s\S]*Trash2[\s\S]*Reset/);
   });
   it("reset still requires explicit confirmation before calling the existing purge", () => {
     assert.match(tb, /const ok = await confirmAction\(\{[\s\S]*destructive: true,[\s\S]*if \(ok\) await handlePurge\(\);/);

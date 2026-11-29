@@ -1467,10 +1467,6 @@ export function MatchesTab({
               </div>
             )}
 
-            {isAdmin && !isAdding && (
-              <MatchToolbar store={store} />
-            )}
-
             {isAdmin && !isAdding && shouldShowFridayCaptainReminder(store.matches, isAdmin, kolkataNowMs) && (() => {
               const missingCap = getUpcomingMatchesMissingCaptain(store.matches, kolkataNowMs);
               return (
@@ -2152,6 +2148,9 @@ export function MatchesTab({
               }}
             />
           )}
+
+          {/* Rarely used Google Calendar tools: secondary, collapsed, below the match views. */}
+          {isAdmin && !isAdding && <MatchToolbar store={store} />}
         </>
       )}
       <SquadNotifyModal

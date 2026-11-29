@@ -13,7 +13,6 @@ import {
   Edit,
   MessageSquare,
   CheckCircle,
-  UserX,
   UserCheck,
   Users,
   Calendar,
@@ -73,7 +72,7 @@ export function PlayersTab({
     "name" | "expiry" | "studio" | "due"
   >("name");
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<RosterStatusFilter>("all");
+  const [statusFilter, setStatusFilter] = useState<RosterStatusFilter>("active"); // Active players is the default roster view
   const [membershipFilter, setMembershipFilter] = useState<RosterMembershipFilter>("all");
   const [selectedPlayer, setSelectedPlayer] = useState<Player | null>(null);
 
@@ -248,35 +247,25 @@ export function PlayersTab({
           )}
         </div>
 
-        {/* 4 Summary KPI Cards */}
-        <div className="grid grid-cols-4 gap-2" data-testid="roster-kpi-cards">
+        {/* Summary KPI cards (Active is the default view; inactive players live in the "Show" control) */}
+        <div className="grid grid-cols-3 gap-2" data-testid="roster-kpi-cards">
           <button
             type="button"
-            onClick={() => { setStatusFilter("all"); setMembershipFilter("all"); }}
-            className="rounded-xl bg-white text-[#171C26] p-2.5 text-center shadow-xs hover:bg-[#FCE8ED]/40 transition cursor-pointer"
-          >
-            <Users className="w-4 h-4 mx-auto text-[#A30F2D] mb-1" />
-            <div className="text-lg sm:text-xl font-black leading-none tabular-nums" data-testid="kpi-total-players">
-              {rosterSummary.totalPlayers}
-            </div>
-            <div className="text-[10px] font-semibold text-[#667085] mt-1">Players</div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => { setStatusFilter("active"); setMembershipFilter("all"); }}
+            onClick={() => { setStatusFilter("active"); setMembershipFilter("all"); setVisibleCount(25); }}
+            aria-pressed={statusFilter === "active" && membershipFilter === "all"}
             className="rounded-xl bg-emerald-50 text-[#171C26] p-2.5 text-center border border-emerald-200 hover:bg-emerald-100/70 transition cursor-pointer"
           >
             <UserCheck className="w-4 h-4 mx-auto text-[#15803D] mb-1" />
             <div className="text-lg sm:text-xl font-black leading-none tabular-nums text-[#15803D]" data-testid="kpi-active-players">
               {rosterSummary.activePlayers}
             </div>
-            <div className="text-[10px] font-semibold text-[#15803D] mt-1">Active</div>
+            <div className="text-[10px] font-semibold text-[#15803D] mt-1">Active Players</div>
           </button>
 
           <button
             type="button"
-            onClick={() => { setStatusFilter("all"); setMembershipFilter("studio"); }}
+            onClick={() => { setStatusFilter("all"); setMembershipFilter("studio"); setVisibleCount(25); }}
+            aria-pressed={membershipFilter === "studio"}
             className="rounded-xl bg-amber-50 text-[#171C26] p-2.5 text-center border border-amber-200 hover:bg-amber-100/70 transition cursor-pointer"
           >
             <Layers className="w-4 h-4 mx-auto text-[#D97706] mb-1" />
@@ -288,14 +277,15 @@ export function PlayersTab({
 
           <button
             type="button"
-            onClick={() => { setStatusFilter("inactive"); setMembershipFilter("all"); }}
-            className="rounded-xl bg-rose-50 text-[#171C26] p-2.5 text-center border border-rose-200 hover:bg-rose-100/70 transition cursor-pointer"
+            onClick={() => { setStatusFilter("all"); setMembershipFilter("all"); setVisibleCount(25); }}
+            aria-pressed={statusFilter === "all" && membershipFilter === "all"}
+            className="rounded-xl bg-white text-[#171C26] p-2.5 text-center shadow-xs hover:bg-[#FCE8ED]/40 transition cursor-pointer"
           >
-            <UserX className="w-4 h-4 mx-auto text-[#DC2626] mb-1" />
-            <div className="text-lg sm:text-xl font-black leading-none tabular-nums text-[#DC2626]" data-testid="kpi-inactive-players">
-              {rosterSummary.inactivePlayers}
+            <Users className="w-4 h-4 mx-auto text-[#A30F2D] mb-1" />
+            <div className="text-lg sm:text-xl font-black leading-none tabular-nums" data-testid="kpi-total-players">
+              {rosterSummary.totalPlayers}
             </div>
-            <div className="text-[10px] font-semibold text-[#DC2626] mt-1">Inactive</div>
+            <div className="text-[10px] font-semibold text-[#667085] mt-1">All Players</div>
           </button>
         </div>
       </div>
@@ -321,21 +311,6 @@ export function PlayersTab({
           data-testid="roster-filter-row"
           className="flex items-center gap-2 overflow-x-auto no-scrollbar whitespace-nowrap"
         >
-          <select
-            aria-label="Filter by Status"
-            data-testid="roster-status-filter"
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value as RosterStatusFilter);
-              setVisibleCount(25);
-            }}
-            className="shrink-0 min-h-[40px] bg-[#F6F7F9] border border-border text-[#171C26] text-xs font-semibold rounded-xl px-2.5 outline-none focus:border-[#D51F43] cursor-pointer"
-          >
-            <option value="all">Status: All</option>
-            <option value="active">Status: Active</option>
-            <option value="inactive">Status: Inactive</option>
-          </select>
-
           <select
             aria-label="Filter by Membership"
             data-testid="roster-membership-filter"
@@ -363,6 +338,25 @@ export function PlayersTab({
             <option value="studio">Sort: Studio Member</option>
             {canViewFinance && <option value="due">Sort: Due Amount</option>}
           </select>
+
+          {/* Secondary status control: Active by default; inactive players stay searchable and manageable. */}
+          <label className="shrink-0 inline-flex items-center gap-1 text-[11px] font-semibold text-[#667085]">
+            <span>Show</span>
+            <select
+              aria-label="Player status"
+              data-testid="roster-status-filter"
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value as RosterStatusFilter);
+                setVisibleCount(25);
+              }}
+              className="min-h-[40px] bg-transparent border border-transparent hover:border-border text-[#171C26] text-xs font-semibold rounded-xl px-1.5 outline-none focus:border-[#D51F43] cursor-pointer"
+            >
+              <option value="active">Active</option>
+              <option value="inactive">Inactive ({rosterSummary.inactivePlayers})</option>
+              <option value="all">All</option>
+            </select>
+          </label>
 
           {isAdmin && (
             <div className="ml-auto hidden sm:flex shrink-0 items-center bg-[#F6F7F9] border border-border rounded-xl p-0.5">
@@ -398,6 +392,21 @@ export function PlayersTab({
               </button>
             </div>
           )}
+        {statusFilter !== "active" && (
+          <div
+            data-testid="roster-status-chip"
+            className="flex items-center justify-between gap-2 rounded-xl bg-[#F6F7F9] border border-border px-3 py-1.5 text-[11px] font-semibold text-[#667085]"
+          >
+            <span>{statusFilter === "inactive" ? "Showing inactive players" : "Showing active and inactive players"}</span>
+            <button
+              type="button"
+              onClick={() => { setStatusFilter("active"); setVisibleCount(25); }}
+              className="min-h-[32px] px-2 font-bold text-[#A30F2D] underline cursor-pointer"
+            >
+              Show active
+            </button>
+          </div>
+        )}
         </div>
       </div>
 

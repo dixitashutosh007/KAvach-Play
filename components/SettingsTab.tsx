@@ -127,15 +127,17 @@ export function SettingsTab({
   const [isAppConfigOpen, setIsAppConfigOpen] = useState(true);
   const [isRazorpayOpen, setIsRazorpayOpen] = useState(false);
   const [isNotificationHubOpen, setIsNotificationHubOpen] = useState(false);
-  const [isStudioOpen, setIsStudioOpen] = useState(false);
   const [isAppFeaturesOpen, setIsAppFeaturesOpen] = useState(false);
   const [isMatchConfigOpen, setIsMatchConfigOpen] = useState(false);
 
   // Email template structures
+  // Templates editable here are the ones a sender actually reads: due_reminder
+  // (lib/reminder-server.ts, same default) and payment_success (FinanceTab receipts).
+  // A stored legacy "welcome" template is kept in appConfig untouched; nothing sends it.
   const defaultTemplates = {
-    welcome: {
-      subject: "Welcome to {{clubName}}!",
-      body: "Hi {{playerName}},\n\nYour player profile at {{clubName}} has been successfully authenticated.\n\nEnjoy the games!\n\nBest regards,\n{{clubName}} Admin Team",
+    due_reminder: {
+      subject: "Payment Reminder: ₹{{amount}} Pending — {{clubName}}",
+      body: "Hi {{playerName}},\n\nYou have pending club dues of ₹{{amount}} ({{duesText}}).\nPlease pay here: {{link}}\n\nThanks,\n{{clubName}}",
     },
     payment_success: {
       subject: "Receipt: Payment of {{amount}} Received",
@@ -144,11 +146,11 @@ export function SettingsTab({
   };
 
   const [emailTemplates, setEmailTemplates] = useState(
-    store.appConfig?.emailTemplates || defaultTemplates,
+    { ...defaultTemplates, ...(store.appConfig?.emailTemplates || {}) } as any,
   );
 
-  const [activeTemplateKey, setActiveTemplateKey] = useState<"welcome" | "payment_success">(
-    "welcome",
+  const [activeTemplateKey, setActiveTemplateKey] = useState<"due_reminder" | "payment_success">(
+    "due_reminder",
   );
 
   const [testTo, setTestTo] = useState("");
@@ -197,12 +199,10 @@ export function SettingsTab({
     calendarId?: string;
     error?: string;
   }>({ checked: false, ok: false });
-  const [calBusy, setCalBusy] = useState<"" | "test" | "resync">("");
-  const [calResyncMsg, setCalResyncMsg] = useState("");
+  const [calBusy, setCalBusy] = useState<"" | "test">("");
 
   const checkCalendarStatus = async () => {
     setCalBusy("test");
-    setCalResyncMsg("");
     try {
       const res = await authedFetch("/api/calendar/sync", {
         method: "POST",
@@ -220,37 +220,6 @@ export function SettingsTab({
       });
     } catch (err: any) {
       setCalStatus({ checked: true, ok: false, error: err?.message || String(err) });
-    } finally {
-      setCalBusy("");
-    }
-  };
-
-  const resyncCalendar = async () => {
-    setCalBusy("resync");
-    setCalResyncMsg("");
-    try {
-      const res = await authedFetch("/api/calendar/sync", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "resync" }),
-      });
-      const text = await res.text();
-      if (!text) {
-        setCalResyncMsg("Resync timed out — try again or resync in smaller batches.");
-        return;
-      }
-      const json = JSON.parse(text);
-      if (json.ok) {
-        setCalResyncMsg(
-          `Synced ${json.synced} match${json.synced === 1 ? "" : "es"}${json.removed ? `, removed ${json.removed} archived` : ""}.`,
-        );
-      } else {
-        setCalResyncMsg(
-          `Synced ${json.synced || 0}, ${json.errors?.length || 0} failed. ${(json.errors || []).slice(0, 3).join(" · ")}`,
-        );
-      }
-    } catch (err: any) {
-      setCalResyncMsg(`Resync failed: ${err?.message || String(err)}`);
     } finally {
       setCalBusy("");
     }
@@ -294,7 +263,7 @@ export function SettingsTab({
     setWhatsappTemplateLanguages(
       cfg.whatsappTemplateLanguages || { club_invite: "en" },
     );
-    setEmailTemplates(cfg.emailTemplates || defaultTemplates);
+    setEmailTemplates({ ...defaultTemplates, ...(cfg.emailTemplates || {}) } as any);
     setIsStudioEnabled(cfg.isStudioEnabled || false);
     setFeatures({
       payments: cfg.features?.payments !== false,
@@ -680,6 +649,9 @@ export function SettingsTab({
                   className="w-full rounded-lg border border-border bg-surface-hover px-3 py-2 text-sm text-text-primary focus:border-accent focus:outline-none"
                   placeholder="e.g. KAVACH"
                 />
+                <p className="mt-1 text-[10px] text-text-muted">
+                  Used in emails, WhatsApp messages, the loading screen and Design cards. The app header shows the KAvach logo and &quot;Play&quot;.
+                </p>
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-text-secondary">
@@ -767,7 +739,7 @@ export function SettingsTab({
                     <button
                       type="button"
                       onClick={() => setLogoTransparentUrl("")}
-                      className="ml-auto text-[10px] font-bold uppercase text-red-400 hover:text-red-300"
+                      className="ml-auto text-[10px] font-bold uppercase text-red-700 hover:text-red-800"
                     >
                       Clear
                     </button>
@@ -792,15 +764,20 @@ export function SettingsTab({
                   }}
                   className="w-full rounded-lg border border-border bg-surface-hover px-3 py-2 text-sm text-text-primary focus:border-accent focus:outline-none "
                 >
-                  <option value="">Let Users Choose</option>
-                  <option value="emerald">Emerald Pitch</option>
-                  <option value="ruby">Crimson Arena</option>
-                  <option value="cyber">Teal Cyber-Turf</option>
-                  <option value="amber">Golden Glory</option>
-                  <option value="royal">Midnight Royal</option>
-                  <option value="carbon">Elite Carbon</option>
-                  <option value="brown">Classic Brown</option>
+                  <option value="">KAvach Light (default)</option>
+                  <optgroup label="Legacy dark themes (outside the approved design)">
+                    <option value="emerald">Emerald Pitch</option>
+                    <option value="ruby">Crimson Arena</option>
+                    <option value="cyber">Teal Cyber-Turf</option>
+                    <option value="amber">Golden Glory</option>
+                    <option value="royal">Midnight Royal</option>
+                    <option value="carbon">Elite Carbon</option>
+                    <option value="brown">Classic Brown</option>
+                  </optgroup>
                 </select>
+                <p className="mt-1 text-[10px] text-text-muted">
+                  Applies to every member. Keep the default unless the club decides otherwise.
+                </p>
               </div>
               
               <div>
@@ -855,6 +832,10 @@ export function SettingsTab({
                     className="w-full rounded-lg border border-border bg-surface-hover px-3 py-2 text-sm text-text-primary focus:border-accent focus:outline-none placeholder:text-text-primary/30 font-mono"
                     placeholder="rzp_test_..."
                   />
+                  <p className="mt-1 text-[10px] text-text-muted">
+                    Optional. Checkout uses this Key ID first, so it must match the deployment&apos;s
+                    RAZORPAY_KEY_ID (orders are created with that key). Leave blank to use the deployment key.
+                  </p>
                 </div>
               </div>
             )}
@@ -915,8 +896,8 @@ export function SettingsTab({
                     <label className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-text-secondary">
                       SMTP Password
                     </label>
-                    <div className="w-full rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-[11px] text-amber-200/90 leading-snug">
-                      Set the <code className="font-mono text-amber-200">SMTP_PASSWORD</code> environment variable in AWS Amplify Console → Hosting → Environment variables. Never store this in the database.
+                    <div className="w-full rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 leading-snug">
+                      Set the <code className="font-mono text-amber-950">SMTP_PASSWORD</code> environment variable in AWS Amplify Console → Hosting → Environment variables. Never store this in the database.
                     </div>
                   </div>
                   <div>
@@ -954,7 +935,7 @@ export function SettingsTab({
               {/* Template Selectors */}
               <div className="flex flex-wrap gap-1.5 bg-surface-hover p-1 rounded-lg">
                 {[
-                  { key: "welcome", label: "Join verification" },
+                  { key: "due_reminder", label: "Due Reminder" },
                   { key: "payment_success", label: "Receipt Confirm" },
                 ].map((t) => (
                   <button
@@ -1079,8 +1060,8 @@ export function SettingsTab({
                     <label className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-text-secondary">
                       Access Token
                     </label>
-                    <div className="w-full rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-[11px] text-amber-200/90 leading-snug">
-                      Set the <code className="font-mono text-amber-200">WHATSAPP_ACCESS_TOKEN</code> environment variable in AWS Amplify Console → Hosting → Environment variables. Never store this in the database.
+                    <div className="w-full rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 leading-snug">
+                      Set the <code className="font-mono text-amber-950">WHATSAPP_ACCESS_TOKEN</code> environment variable in AWS Amplify Console → Hosting → Environment variables. Never store this in the database.
                     </div>
                   </div>
                   
@@ -1287,7 +1268,7 @@ export function SettingsTab({
               </div>
 
               {/* Collapsible live email render preview */}
-              <div className="p-3 bg-surface-hover0 border border-border rounded-xl space-y-2 mt-2">
+              <div className="p-3 bg-surface border border-border rounded-xl space-y-2 mt-2">
                 <div className="text-[9px] uppercase font-bold text-text-muted tracking-widest border-b border-border pb-1 flex justify-between items-center">
                   <span>Live Render Preview</span>
                   <span className="text-[10px] text-accent lowercase">Active Template: {activeTemplateKey}</span>
@@ -1325,31 +1306,6 @@ export function SettingsTab({
             )}
           </div>
 
-          <div className="border-t border-border pt-4 mt-2">
-            <button
-              type="button"
-              onClick={() => setIsStudioOpen(!isStudioOpen)}
-              className="w-full flex items-center justify-between focus:outline-none"
-            >
-              <h3 className="text-[12px] font-bold uppercase tracking-widest text-accent mb-0">
-                Studio Functionality
-              </h3>
-              {isStudioOpen ? <ChevronDown className="w-4 h-4 text-accent" /> : <ChevronRight className="w-4 h-4 text-accent" />}
-            </button>
-            {isStudioOpen && (
-              <div className="flex items-center gap-3 mt-3 mb-2">
-                <input
-                  type="checkbox"
-                  checked={isStudioEnabled}
-                  onChange={(e) => setIsStudioEnabled(e.target.checked)}
-                  className="w-4 h-4 rounded border-border bg-surface-hover text-accent focus:ring-accent accent-accent mb-1"
-                />
-                <label className="text-[11px] font-bold uppercase tracking-wider text-text-secondary">
-                  Enable Studio Membership
-                </label>
-              </div>
-            )}
-          </div>
           <div className="border-t border-border pt-4 mt-2 mb-2">
             <button
               type="button"
@@ -1457,6 +1413,20 @@ export function SettingsTab({
                     </label>
                   </div>
                 ))}
+                {/* Relocated here from its former standalone Studio section (same appConfig.isStudioEnabled flag). */}
+                <div className="flex items-center gap-3">
+                  <input
+                    type="checkbox"
+                    id="checkbox-studio-member-card"
+                    data-testid="feature-toggle-studioMemberCard"
+                    checked={isStudioEnabled}
+                    onChange={(e) => setIsStudioEnabled(e.target.checked)}
+                    className="w-4 h-4 rounded border-border bg-surface-hover text-accent focus:ring-accent accent-accent"
+                  />
+                  <label htmlFor="checkbox-studio-member-card" className="text-[11px] font-bold uppercase tracking-wider text-text-secondary cursor-pointer">
+                    Studio member card on My Overview
+                  </label>
+                </div>
               </div>
             )}
           </div>
@@ -1467,13 +1437,17 @@ export function SettingsTab({
             >
               Save Configuration
             </button>
+            {/* Seeding writes demo players / grounds / a match into the connected database,
+                so it is a development tool only and never offered in a production build. */}
+            {process.env.NODE_ENV !== "production" && (
             <button
               type="button"
               onClick={handleSeedData}
               className="w-full rounded-lg bg-surface-hover border border-border py-2.5 text-sm font-bold text-text-primary shadow hover:bg-surface-hover transition"
             >
-              Seed Sample Data
+              Seed Sample Data (development only)
             </button>
+            )}
             {seedStatus && (
               <div className="text-center text-accent text-sm font-bold mt-2">
                 {seedStatus}
@@ -1483,20 +1457,22 @@ export function SettingsTab({
         </form>
       </div>
 
-      {/* Google Calendar — public match schedule sync. Matches auto-push
-          on create/edit/delete; this card is for one-time setup + repair. */}
+      {/* Google Calendar integration — one-time SETUP (calendar ID + service-account
+          access). Day-to-day sync/check/reset lives in Match Center → Google Calendar tools,
+          which reads the calendar ID saved here. Matches also auto-push on create/edit/delete. */}
       <div className="bg-surface rounded-xl overflow-hidden mt-6">
         <div className="w-full bg-surface-hover px-4 py-3 border-b border-border flex items-center justify-between">
           <span className="font-bold text-[12px] uppercase tracking-widest text-text-primary flex items-center gap-2">
-            <Calendar className="w-4 h-4" /> Public Match Calendar
+            <Calendar className="w-4 h-4" /> Google Calendar Integration
           </span>
         </div>
         <div className="p-4 space-y-3">
           <p className="text-[11px] text-text-muted leading-relaxed">
-            Matches sync to a public Google Calendar automatically when you
-            create, edit or delete them. Paste your Google Calendar link below
-            and save settings. Then share the calendar with the service-account
-            email (with <b>&quot;Make changes to events&quot;</b>).
+            Connects the club&apos;s public Google Calendar to the app. Matches are added,
+            updated and removed on it automatically. Paste the calendar link below and
+            save settings, then share the calendar with the service-account email
+            (with <b>&quot;Make changes to events&quot;</b>). To re-sync, check or reset the
+            calendar, use <b>Match Center → Google Calendar tools</b>.
           </p>
 
           <div>
@@ -1520,17 +1496,9 @@ export function SettingsTab({
               type="button"
               onClick={checkCalendarStatus}
               disabled={calBusy !== ""}
-              className="rounded-lg bg-surface-hover hover:bg-surface-hover px-3 py-2 text-xs font-bold uppercase tracking-wider text-text-primary transition disabled:opacity-50"
+              className="min-h-[44px] rounded-lg border border-border bg-surface-hover hover:bg-surface px-3 py-2 text-xs font-bold uppercase tracking-wider text-text-primary transition disabled:opacity-50"
             >
               {calBusy === "test" ? "Testing…" : "Test Connection"}
-            </button>
-            <button
-              type="button"
-              onClick={resyncCalendar}
-              disabled={calBusy !== ""}
-              className="rounded-lg bg-accent hover:bg-accent/90 px-3 py-2 text-xs font-black uppercase tracking-wider text-text-accent transition disabled:opacity-60"
-            >
-              {calBusy === "resync" ? "Resyncing…" : "Resync All Matches"}
             </button>
           </div>
 
@@ -1549,8 +1517,8 @@ export function SettingsTab({
               <div
                 className={`text-[11px] font-bold rounded-lg p-2 ${
                   calStatus.ok
-                    ? "bg-emerald-500/10 border border-emerald-500/30 text-emerald-300"
-                    : "bg-red-500/10 border border-red-500/30 text-red-300"
+                    ? "bg-emerald-50 border border-emerald-200 text-emerald-800"
+                    : "bg-red-50 border border-red-200 text-red-800"
                 }`}
               >
                 {calStatus.ok
@@ -1560,11 +1528,6 @@ export function SettingsTab({
             </div>
           )}
 
-          {calResyncMsg && (
-            <div className="text-[11px] text-text-secondary bg-surface-hover border border-border rounded-lg p-2">
-              {calResyncMsg}
-            </div>
-          )}
         </div>
       </div>
 

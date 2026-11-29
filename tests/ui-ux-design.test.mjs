@@ -87,7 +87,9 @@ test("UX-001 & UX-005: Header enforces mobile touch targets (>= 44px) and preven
   assert.ok(headerCode.includes("min-w-[44px]"), "Header icon buttons must enforce min 44px touch target width");
 
   // Check truncation and compact mobile toggle to prevent header collision at 360px
-  assert.ok(headerCode.includes("truncate leading-tight uppercase"), "Header title must truncate to prevent line collision");
+  // The brand title is the short, fixed-width "Play" wordmark (no long club name to truncate),
+  // so it can't collide with the persona switch at 360px.
+  assert.ok(headerCode.includes("<PlayWordmark />") && headerCode.includes("whitespace-nowrap shrink-0"), "Header brand must be the compact Play wordmark");
   assert.ok(headerCode.includes('aria-pressed={persona === "player"}'), "Header must provide segmented Player/Admin persona switch");
 });
 

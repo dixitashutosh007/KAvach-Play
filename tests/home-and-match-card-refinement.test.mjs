@@ -233,6 +233,7 @@ describe("Personalised greeting", () => {
     assert.match(t, /Good (Morning|Afternoon|Evening) , Asha Rao|Good (Morning|Afternoon|Evening), Asha Rao/);
     assert.ok(!/KAvach Cricket Club/i.test(t));
     assert.ok(!/personalised club dashboard/i.test(t));
+    assert.ok(!/Cricket\s*•\s*Community/i.test(t), "the 'Cricket • Community • KAvach' tagline is removed");
   });
   it("missing name shows the greeting alone, never 'Player'", () => {
     const t = text(render(React.createElement(PlayerHomeHeader, {

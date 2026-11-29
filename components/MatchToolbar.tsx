@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { CalendarCheck, RefreshCw, ExternalLink, Download, Trash2 } from "lucide-react";
+import { CalendarCheck, ChevronDown, RefreshCw, ExternalLink, Download, Trash2 } from "lucide-react";
 import { useStore } from "@/hooks/useStore";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { authedFetch } from "@/lib/authed-fetch";
@@ -235,61 +235,80 @@ export function MatchToolbar({ store }: { store: ReturnType<typeof useStore> }) 
 
   const busy = !!progress && progress.phase !== "done";
 
+  const btn =
+    "inline-flex items-center justify-center gap-1.5 h-11 min-w-0 rounded-xl px-2 sm:px-3 text-xs font-bold whitespace-nowrap transition disabled:opacity-50 cursor-pointer";
+
   return (
-    <div className="space-y-2">
-      {/* Mobile (grid, 2 columns):
-            [        Sync to Calendar (primary)        ]
-            [ Check Sync      ] [ Reset Calendar       ]
-            [ View Calendar   ] [ Export Schedule      ]
-          Desktop (one row, DOM order): Sync · Check · View | Export · Reset.
-          Labels truncate inside min-w-0 cells so no label can widen the page. */}
-      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center" data-testid="calendar-sync-toolbar">
+    <details
+      data-testid="calendar-tools"
+      className="group rounded-2xl border border-border bg-surface shadow-xs"
+    >
+      {/* Rarely used, so collapsed by default and placed below the match views. */}
+      <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2 text-xs font-bold text-text-secondary [&::-webkit-details-marker]:hidden">
+        <span className="inline-flex items-center gap-2">
+          <CalendarCheck className="w-4 h-4 text-text-muted" aria-hidden="true" />
+          Google Calendar tools
+        </span>
+        <ChevronDown className="w-4 h-4 text-text-muted transition group-open:rotate-180" aria-hidden="true" />
+      </summary>
+
+      <div className="space-y-2 border-t border-border p-3">
+      {/* The three sync actions share ONE row at every width (3 equal columns on mobile). */}
+      <div className="grid grid-cols-3 gap-2 sm:flex sm:items-center" data-testid="calendar-sync-toolbar">
         <button
           onClick={handleResync}
           disabled={busy}
           data-testid="cal-sync"
-          className="inline-flex items-center justify-center gap-1.5 h-11 sm:h-9 min-w-0 rounded-xl sm:rounded-lg px-3 text-xs sm:text-[11px] font-bold sm:uppercase sm:tracking-wider whitespace-nowrap transition disabled:opacity-50 cursor-pointer col-span-2 order-1 sm:order-none bg-brand hover:opacity-90 text-white shadow-xs"
+          aria-label="Sync matches to Google Calendar"
+          className={`${btn} bg-brand hover:opacity-90 text-white shadow-xs`}
         >
           <CalendarCheck className={`w-4 h-4 shrink-0 ${busy ? "animate-pulse" : ""}`} aria-hidden="true" />
-          <span className="truncate">{busy ? "Syncing…" : "Sync to Calendar"}</span>
+          <span className="truncate">{busy ? "Syncing…" : <>Sync<span className="hidden sm:inline"> to Calendar</span></>}</span>
         </button>
         <button
           onClick={handleCheckSync}
           disabled={busy || statusLoading}
           data-testid="cal-check"
-          className="inline-flex items-center justify-center gap-1.5 h-11 sm:h-9 min-w-0 rounded-xl sm:rounded-lg px-3 text-xs sm:text-[11px] font-bold sm:uppercase sm:tracking-wider whitespace-nowrap transition disabled:opacity-50 cursor-pointer order-2 sm:order-none border border-brand/40 bg-surface hover:bg-brand-surface text-brand"
+          aria-label="Check calendar sync status"
+          className={`${btn} border border-brand/40 bg-surface hover:bg-brand-surface text-brand`}
         >
           <RefreshCw className={`w-4 h-4 shrink-0 ${statusLoading ? "animate-spin" : ""}`} aria-hidden="true" />
-          <span className="truncate">{statusLoading ? "Checking…" : "Check Sync"}</span>
+          <span className="truncate">{statusLoading ? "Checking…" : <>Check<span className="hidden sm:inline"> Sync</span></>}</span>
         </button>
+        <button
+          onClick={requestPurge}
+          disabled={busy || purging}
+          data-testid="cal-reset"
+          aria-label="Reset Google Calendar"
+          className={`${btn} border border-red-200 bg-surface hover:bg-red-50 text-red-700`}
+        >
+          <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span className="truncate">{purging ? "Resetting…" : <>Reset<span className="hidden sm:inline"> Calendar</span></>}</span>
+        </button>
+      </div>
+
+      {/* Secondary links: view the public calendar, export the schedule as CSV. */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-semibold">
         {calendarUrl && (
           <a
             href={calendarUrl}
             target="_blank"
             rel="noopener noreferrer"
             data-testid="cal-view"
-            className="inline-flex items-center justify-center gap-1.5 h-11 sm:h-9 min-w-0 rounded-xl sm:rounded-lg px-3 text-xs sm:text-[11px] font-bold sm:uppercase sm:tracking-wider whitespace-nowrap transition disabled:opacity-50 cursor-pointer order-4 sm:order-none border border-border bg-surface hover:bg-surface-hover text-text-primary"
+            className="inline-flex min-h-[44px] items-center gap-1.5 text-text-secondary hover:text-brand"
           >
             <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span className="truncate">View Calendar</span>
+            View Calendar
           </a>
         )}
         <button
+          type="button"
           onClick={handleExport}
           data-testid="cal-export"
-          className={`inline-flex items-center justify-center gap-1.5 h-11 sm:h-9 min-w-0 rounded-xl sm:rounded-lg px-3 text-xs sm:text-[11px] font-bold sm:uppercase sm:tracking-wider whitespace-nowrap transition disabled:opacity-50 cursor-pointer order-5 sm:order-none sm:ml-auto border border-border bg-surface hover:bg-surface-hover text-text-primary ${calendarUrl ? "" : "col-span-2"}`}
+          className="inline-flex min-h-[44px] items-center gap-1.5 text-text-secondary hover:text-brand cursor-pointer"
         >
           <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
-          <span className="truncate">Export Schedule</span>
-        </button>
-        <button
-          onClick={requestPurge}
-          disabled={busy || purging}
-          data-testid="cal-reset"
-          className="inline-flex items-center justify-center gap-1.5 h-11 sm:h-9 min-w-0 rounded-xl sm:rounded-lg px-3 text-xs sm:text-[11px] font-bold sm:uppercase sm:tracking-wider whitespace-nowrap transition disabled:opacity-50 cursor-pointer order-3 sm:order-none border border-red-200 bg-surface hover:bg-red-50 text-red-700"
-        >
-          <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-          <span className="truncate">{purging ? "Resetting…" : "Reset Calendar"}</span>
+          Export Schedule (CSV)
         </button>
       </div>
 
@@ -297,8 +316,8 @@ export function MatchToolbar({ store }: { store: ReturnType<typeof useStore> }) 
         <div
           className={`text-[11px] font-bold rounded-lg p-2 ${
             syncStatus.inSync
-              ? "bg-emerald-500/10 border border-emerald-500/30 text-emerald-300"
-              : "bg-amber-500/10 border border-amber-500/30 text-amber-300"
+              ? "bg-emerald-50 border border-emerald-200 text-emerald-800"
+              : "bg-amber-50 border border-amber-200 text-amber-900"
           }`}
         >
           {syncStatus.inSync
@@ -337,6 +356,7 @@ export function MatchToolbar({ store }: { store: ReturnType<typeof useStore> }) 
           {syncMsg}
         </div>
       )}
-    </div>
+      </div>
+    </details>
   );
 }

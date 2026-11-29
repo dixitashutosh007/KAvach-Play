@@ -31,9 +31,13 @@ export const metadata: Metadata = {
     "player management software",
     "KAvach",
   ],
+  applicationName: "KAvach Play",
+  // Home-screen tile title on iOS; the icon itself comes from app/apple-icon.png.
+  appleWebApp: { capable: true, title: "Play", statusBarStyle: "default" },
 };
 
 export const viewport: Viewport = {
+  themeColor: "#A30F2D",
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,

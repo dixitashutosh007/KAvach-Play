@@ -38,7 +38,6 @@ export function PlayerHomeHeader({
               </>
             ) : null}
           </h1>
-          <p className="text-sm text-text-secondary mt-0.5">Cricket • Community • KAvach</p>
         </div>
 
         {player?.kavachId && (

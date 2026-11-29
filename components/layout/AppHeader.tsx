@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { Shield, Bell, LogOut, Search, User as UserIcon } from "lucide-react";
+import { PlayWordmark } from "./PlayWordmark";
 
 import type { Tab } from "./navTypes";
 export type { Tab } from "./navTypes";
@@ -88,23 +89,24 @@ export function AppHeader({
           className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 text-left cursor-pointer group"
           title="Return to Home"
         >
-          {logoUrl ? (
-            <Image
-              src={logoUrl}
-              width={40}
-              height={40}
-              alt="Logo"
-              className="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover border border-border shrink-0 shadow-xs group-hover:opacity-80 transition"
-              referrerPolicy="no-referrer"
-            />
-          ) : (
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-brand/10 border border-brand/20 flex items-center justify-center shrink-0 group-hover:bg-brand/20 transition">
-              <Shield className="w-5 h-5 text-brand" />
-            </div>
-          )}
+          {/* App tile: KAvach logo + "Play" wordmark (same mark as the installed app icon).
+              The club logo from Settings is used when set; the bundled KAvach logo otherwise. */}
+          <Image
+            src={logoUrl || "/kavach-logo.png"}
+            width={40}
+            height={40}
+            alt=""
+            data-testid="header-brand-logo"
+            className="w-9 h-9 sm:w-10 sm:h-10 object-contain shrink-0 group-hover:opacity-80 transition"
+            referrerPolicy="no-referrer"
+          />
           <div className="min-w-0 flex-1 flex items-center gap-2">
-            <h1 className="font-heading font-black text-sm sm:text-lg md:text-xl tracking-tight text-brand truncate leading-tight uppercase group-hover:opacity-80 transition">
-              {clubName}
+            <h1
+              aria-label={`${clubName} Play`}
+              title={clubName}
+              className="font-heading font-black text-xl sm:text-2xl tracking-tight text-brand leading-tight whitespace-nowrap shrink-0 group-hover:opacity-80 transition pr-1 pb-1"
+            >
+              <PlayWordmark />
             </h1>
             {activeTabTitle && (
               <span className="hidden sm:inline-flex items-center text-[10px] sm:text-xs font-bold uppercase tracking-wider text-text-secondary bg-surface-hover/80 px-2 py-0.5 rounded-md border border-border">
