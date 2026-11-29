@@ -151,13 +151,12 @@ describe("Announcement permissions", () => {
     }
     assert.ok(!home.includes('role === "admin"'));
   });
-  it("server-side: Firestore rules restrict post create/update/delete to admins", () => {
+  it("server-side: Firestore rules forbid ALL client post writes (admins write through the audited APIs)", () => {
     const rules = src("firestore.rules");
-    const block = rules.slice(rules.indexOf("match /posts/{postId}"), rules.indexOf("match /posts/{postId}") + 220);
+    const block = rules.slice(rules.indexOf("match /posts/{postId}"), rules.indexOf("match /posts/{postId}") + 120);
     assert.match(block, /allow read: if isSignedIn\(\);/);
-    assert.match(block, /allow create: if isAnyAdmin\(\);/);
-    assert.match(block, /allow update: if isAnyAdmin\(\);/);
-    assert.match(block, /allow delete: if isAnyAdmin\(\);/);
+    assert.match(block, /allow write: if false;/);
+    assert.doesNotMatch(block, /allow (create|update|delete)/);
   });
   it("players cannot grant themselves admin flags (rules protect appUsers permission fields)", () => {
     const rules = src("firestore.rules");
@@ -264,7 +263,11 @@ describe("Club Statistics", () => {
   it("server route: Club Admin guard, server-side validation, environment database", () => {
     const route = src("app/api/admin/club-stats/route.ts");
     assert.match(route, /const guard = await requireClubAdmin\(req\);\s*if \(!guard\.ok\) return guard\.response;/);
-    assert.match(route, /validateClubStatsInput\(body\)/);
+    // Since c8907ca the route strips ONLY the idempotency key, then validates everything else
+    // (unknown fields such as winRate are still rejected) and returns 400 before any write.
+    assert.match(route, /const \{ idempotencyKey: _ik, \.\.\.rest \} = body as Record<string, unknown>;\s*return rest;/);
+    assert.match(route, /const parsed = validateClubStatsInput\(bodyForValidation\);\s*if \(!parsed\.ok\) \{\s*return NextResponse\.json\(\{ error: parsed\.error \}, \{ status: 400 \}\);/);
+    assert.ok(route.indexOf("validateClubStatsInput(bodyForValidation)") < route.indexOf("runTransaction"), "validation happens before the transaction");
     assert.match(route, /getServerFirestore\(\)/);
     assert.ok(!/winRate/.test(route.replace(/\/\*[\s\S]*?\*\//, "")), "win rate is never stored");
   });

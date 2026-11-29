@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import manifest from "../app/manifest.ts";
-import { filterAndSortRoster } from "../lib/club-roster.ts";
+import { filterAndSortRoster, selectRosterExport, buildRosterCsv } from "../lib/club-roster.ts";
 import { resultsPrompt, lastOccurrence } from "../lib/weekend-ops.ts";
 import { evaluateWeeklyActionCentre } from "../lib/action-centre.ts";
 
@@ -125,5 +125,60 @@ describe("Monday match results: existing admin prompts (verified, not duplicated
     assert.equal(due[0].isDue, true);
     assert.equal(due[0].completed, false);
     assert.equal(item([{ ...match, result: "KAvach Won" }])[0].completed, true);
+  });
+});
+
+describe("QA remediation for b585f3c", () => {
+  const players = [
+    { id: "a", name: "Asha", inviteStatus: "Accepted" },
+    { id: "b", name: "Bala", inviteStatus: "Accepted", disabled: true },
+    { id: "c", name: "Chetan", inviteStatus: "Accepted", isStudioMember: true },
+  ];
+  it("QA-02 export defaults to ALL players (incl. inactive); 'view' exports exactly what is shown", () => {
+    const all = selectRosterExport(players);
+    assert.deepEqual(all.map((p) => p.id).sort(), ["a", "b", "c"]);
+    const visible = filterAndSortRoster(players, { statusFilter: "active" });
+    assert.deepEqual(selectRosterExport(players, "view", visible).map((p) => p.id), visible.map((p) => p.id));
+    const csv = buildRosterCsv(all).trim().split("\n");
+    assert.equal(csv.length, 1 + 3, "header + one row per exported player");
+    assert.ok(csv.some((l) => l.includes("Bala") && /Inactive/.test(l)), "inactive player is in the default export");
+    const tab = src("components/PlayersTab.tsx");
+    assert.match(tab, /const rows = selectRosterExport\(store\.players, scope, displayPlayers\);/);
+    assert.match(tab, /Exported all \$\{rows\.length\} player\(s\)/);
+    assert.match(tab, /data-testid="roster-export-all"[\s\S]*data-testid="roster-export-view"/);
+    assert.doesNotMatch(tab, /buildRosterCsv\(displayPlayers\)/);
+    assert.match(tab, /<BulkEditTable store=\{store\} players=\{displayPlayers\} \/>/); // table view unchanged
+  });
+  it("QA-01 header: compact brand and icon-only persona switch below 440px; badge overlays", () => {
+    const h = src("components/layout/AppHeader.tsx");
+    assert.match(h, /text-base min-\[360px\]:text-lg min-\[390px\]:text-xl sm:text-2xl/);
+    assert.match(h, /<span className="hidden min-\[440px\]:inline">Player<\/span>/);
+    assert.match(h, /<span className="hidden min-\[440px\]:inline">Admin<\/span>/);
+    assert.match(h, /aria-label="Switch to Player view"/);
+    assert.match(h, /data-testid="header-persona-pending"[\s\S]*absolute -top-1 -right-1/);
+    assert.match(h, /min-w-0 flex-1 flex items-center gap-2 overflow-hidden/);
+  });
+  it("QA-03 wordmark and app icon use approved palette colours only", () => {
+    const mark = src("components/layout/PlayWordmark.tsx");
+    const colours = new Set((mark.match(/#[0-9A-Fa-f]{6}/g) || []).map((c) => c.toUpperCase()));
+    assert.deepEqual([...colours].sort(), ["#A30F2D", "#D51F43", "#D6A52B"]);
+    assert.doesNotMatch(mark, /text-scarlet|text-deep-wine/);
+    const gen = src("scripts/generate-app-icons.cjs");
+    const iconColours = new Set((gen.match(/#[0-9A-Fa-f]{6}/g) || []).map((c) => c.toUpperCase()));
+    for (const c of iconColours) assert.ok(["#A30F2D", "#D51F43", "#D6A52B"].includes(c), c);
+  });
+  it("QA-04 filter row shows a 'more filters' control on overflow; status strip is outside the scroller", () => {
+    const tab = src("components/PlayersTab.tsx");
+    assert.match(tab, /data-testid="roster-more-filters"[\s\S]{0,200}aria-label="Show more filters, including active and inactive players"/);
+    const row = tab.indexOf('data-testid="roster-filter-row"');
+    const rowEnd = tab.indexOf("{filterRowHasMore && (", row);
+    const chip = tab.indexOf('data-testid="roster-status-chip"');
+    assert.ok(row > 0 && rowEnd > row && chip > rowEnd, "chip renders after (not inside) the scrolling row");
+  });
+  it("Razorpay: order API returns the key it used and checkouts prefer it", () => {
+    const route = src("app/api/razorpay/order/route.ts");
+    assert.equal((route.match(/keyId: finalKeyId,/g) || []).length, 6);
+    for (const f of ["components/MatchesTab.tsx", "components/FinanceTab.tsx", "components/StudioTab.tsx"]) assert.match(src(f), /key: data\.keyId \|\| rzpId,/, f);
+    assert.match(src("components/ShopTab.tsx"), /key: orderData\.keyId \|\| keyId,/);
   });
 });

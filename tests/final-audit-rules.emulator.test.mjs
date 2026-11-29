@@ -7,6 +7,8 @@
  *  FA-02 Self-registration can only create a Pending join request with profile fields
  *        (no self-approval, membership, ID or lifecycle fields).
  *  FA-03 Badge awards and catches are server-only (written by the audited Admin APIs).
+ *  FA-04 Posts (feed, announcements, POTW) are server-only: no client role can create, edit
+ *        (including isAnnouncement / kind / potw metadata) or delete them directly.
  */
 import { describe, it, before, after, beforeEach } from "node:test";
 import fs from "node:fs";
@@ -54,6 +56,9 @@ describe(
         await pay("oUnpaid", "open", { status: "Unpaid" });
         await pay("cUnpaid", "closed", { status: "Unpaid" });
         await db.doc("badges/b1").set({ playerId: "p1", badgeType: "x", awardedBy: "ca", awardedAt: now, redeemed: false });
+        await db.doc("posts/feed1").set({ id: "feed1", text: "Nets on Thursday", isAnnouncement: false, comments: [], createdAt: now });
+        await db.doc("posts/ann1").set({ id: "ann1", title: "Kit day", text: "Collect kits", isAnnouncement: true, createdAt: now });
+        await db.doc("posts/potw_2026-11-28").set({ id: "potw_2026-11-28", kind: "potw", isAnnouncement: true, potw: { playerId: "p1", weekendId: "2026-11-28" }, createdAt: now });
       });
     });
     const as = (uid) => testEnv.authenticatedContext(uid).firestore();
@@ -94,6 +99,37 @@ describe(
       await rut.assertFails(as("ca").doc("badges/b1").delete());
       await rut.assertFails(as("ca").doc("catchLog/c1").set({ playerId: "p1", type: "stunning", count: 1 }));
       await rut.assertSucceeds(as("pl").doc("badges/b1").get());
+    });
+    it("FA-04 posts stay readable by signed-in members", async () => {
+      await rut.assertSucceeds(as("pl").doc("posts/feed1").get());
+      await rut.assertSucceeds(as("ca").doc("posts/potw_2026-11-28").get());
+      await rut.assertFails(testEnv.unauthenticatedContext().firestore().doc("posts/feed1").get());
+    });
+    it("FA-04 no client role can edit post text or POTW / announcement metadata directly", async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await ctx.firestore().doc("appUsers/sa").set({ name: "SA", role: "player", status: "Active" });
+      });
+      const superAdmin = testEnv.authenticatedContext("sa", { admin: true }).firestore();
+      for (const db of [as("ca"), as("fa"), superAdmin, as("pl")]) {
+        await rut.assertFails(db.doc("posts/feed1").update({ text: "edited" }));
+        await rut.assertFails(db.doc("posts/feed1").update({ isAnnouncement: true }));
+        await rut.assertFails(db.doc("posts/ann1").update({ isAnnouncement: false }));
+        await rut.assertFails(db.doc("posts/potw_2026-11-28").update({ kind: "post" }));
+        await rut.assertFails(db.doc("posts/potw_2026-11-28").update({ "potw.playerId": "someone_else" }));
+        await rut.assertFails(db.doc("posts/feed1").update({ comments: [{ id: "c1", text: "hi" }] }));
+      }
+    });
+    it("FA-04 no client role can create or delete posts directly", async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await ctx.firestore().doc("appUsers/sa").set({ name: "SA", role: "player", status: "Active" });
+      });
+      const superAdmin = testEnv.authenticatedContext("sa", { admin: true }).firestore();
+      for (const db of [as("ca"), as("fa"), superAdmin, as("pl")]) {
+        await rut.assertFails(db.doc("posts/new1").set({ text: "x", isAnnouncement: false, createdAt: ts() }));
+        await rut.assertFails(db.doc("posts/fake_potw").set({ kind: "potw", isAnnouncement: true, potw: { playerId: "p1" }, createdAt: ts() }));
+        await rut.assertFails(db.doc("posts/feed1").delete());
+        await rut.assertFails(db.doc("posts/potw_2026-11-28").delete());
+      }
     });
   },
 );

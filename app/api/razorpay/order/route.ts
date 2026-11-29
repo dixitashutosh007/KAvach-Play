@@ -196,6 +196,7 @@ export async function POST(req: Request) {
             currency: recResult.existingOrder.currency || currency,
             receipt: authoritativeReceipt,
             status: "created",
+            keyId: finalKeyId,
             intentId: recResult.existingOrder.intentId,
             notes: { ...notes, intentId: recResult.existingOrder.intentId, reusedExistingOrder: true },
           });
@@ -244,6 +245,7 @@ export async function POST(req: Request) {
           currency: resResult.existingOrder.currency || currency,
           receipt: authoritativeReceipt,
           status: "created",
+          keyId: finalKeyId,
           intentId: resResult.existingOrder.intentId,
           notes: { ...notes, intentId: resResult.existingOrder.intentId, reusedExistingOrder: true },
         });
@@ -333,6 +335,7 @@ export async function POST(req: Request) {
             currency: waitOrder.currency || currency,
             receipt: authoritativeReceipt,
             status: "created",
+            keyId: finalKeyId,
             intentId: waitOrder.intentId,
             notes: { ...notes, intentId: waitOrder.intentId, reusedExistingOrder: true },
           });
@@ -392,6 +395,7 @@ export async function POST(req: Request) {
               currency: recResult.existingOrder.currency || currency,
               receipt: authoritativeReceipt,
               status: "created",
+              keyId: finalKeyId,
               intentId: recResult.existingOrder.intentId,
               notes: { ...notes, intentId: recResult.existingOrder.intentId, reusedExistingOrder: true },
             });
@@ -467,6 +471,7 @@ export async function POST(req: Request) {
               currency: retryRes.existingOrder.currency || currency,
               receipt: authoritativeReceipt,
               status: "created",
+              keyId: finalKeyId,
               intentId: retryRes.existingOrder.intentId,
               notes: { ...notes, intentId: retryRes.existingOrder.intentId, reusedExistingOrder: true },
             });
@@ -590,8 +595,11 @@ export async function POST(req: Request) {
 
       // B1 (FIN-004): return the saved intent id explicitly (the browser confirms the
       // server-created merchandise order mo_{intentId}); do not rely on the gateway echoing notes.
+      // keyId: the PUBLIC Razorpay key this order was created with. Checkout must open with
+      // the same key, so clients prefer it over any locally configured Key ID.
       return NextResponse.json({
         ...order,
+        keyId: finalKeyId,
         intentId: intentRef.id,
         notes: { ...(order?.notes || {}), intentId: intentRef.id },
       });

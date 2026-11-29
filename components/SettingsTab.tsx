@@ -833,8 +833,9 @@ export function SettingsTab({
                     placeholder="rzp_test_..."
                   />
                   <p className="mt-1 text-[10px] text-text-muted">
-                    Optional. Checkout uses this Key ID first, so it must match the deployment&apos;s
-                    RAZORPAY_KEY_ID (orders are created with that key). Leave blank to use the deployment key.
+                    Optional legacy fallback. Checkout now opens with the Key ID the server used to
+                    create the order (the deployment&apos;s RAZORPAY_KEY_ID), so this value can no longer
+                    cause a key mismatch. Leave blank to rely on the deployment configuration.
                   </p>
                 </div>
               </div>

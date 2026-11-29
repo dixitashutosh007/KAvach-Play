@@ -86,7 +86,7 @@ export function AppHeader({
         {/* Brand Identity & Contextual Page Title */}
         <button
           onClick={() => onSelectTab("home")}
-          className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 text-left cursor-pointer group"
+          className="flex items-center gap-1 min-[360px]:gap-2 sm:gap-3 flex-1 min-w-0 text-left cursor-pointer group"
           title="Return to Home"
         >
           {/* App tile: KAvach logo + "Play" wordmark (same mark as the installed app icon).
@@ -97,14 +97,14 @@ export function AppHeader({
             height={40}
             alt=""
             data-testid="header-brand-logo"
-            className="w-9 h-9 sm:w-10 sm:h-10 object-contain shrink-0 group-hover:opacity-80 transition"
+            className="w-7 h-7 min-[360px]:w-9 min-[360px]:h-9 sm:w-10 sm:h-10 object-contain shrink-0 group-hover:opacity-80 transition"
             referrerPolicy="no-referrer"
           />
-          <div className="min-w-0 flex-1 flex items-center gap-2">
+          <div className="min-w-0 flex-1 flex items-center gap-2 overflow-hidden">
             <h1
               aria-label={`${clubName} Play`}
               title={clubName}
-              className="font-heading font-black text-xl sm:text-2xl tracking-tight text-brand leading-tight whitespace-nowrap shrink-0 group-hover:opacity-80 transition pr-1 pb-1"
+              className="font-heading font-black text-base min-[360px]:text-lg min-[390px]:text-xl sm:text-2xl tracking-tight text-brand leading-tight whitespace-nowrap shrink-0 group-hover:opacity-80 transition pr-1 pb-2"
             >
               <PlayWordmark />
             </h1>
@@ -117,7 +117,7 @@ export function AppHeader({
         </button>
 
         {/* Action Controls & Navigation Affordances */}
-        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-0 min-[360px]:gap-1 sm:gap-2 shrink-0">
           {/* Admin / Player Persona Segmented Switch (Admin members only) */}
           {isAdmin && onTogglePersona && (
             <div
@@ -134,14 +134,15 @@ export function AppHeader({
                 aria-pressed={persona === "player"}
                 aria-label="Switch to Player view"
                 data-testid="header-persona-player"
-                className={`min-h-[38px] px-2.5 sm:px-3 py-1 rounded-full text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap ${
+                title="Player"
+                className={`min-h-[38px] min-w-[40px] px-2 min-[440px]:px-2.5 sm:px-3 py-1 relative rounded-full text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap ${
                   persona === "player"
                     ? "bg-white text-[#171C26] shadow-xs ring-1 ring-[#E5E7EB]/80"
                     : "text-[#667085] hover:text-[#171C26]"
                 }`}
               >
                 <UserIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>Player</span>
+                <span className="hidden min-[440px]:inline">Player</span>
               </button>
               <button
                 type="button"
@@ -151,19 +152,20 @@ export function AppHeader({
                 aria-pressed={persona === "admin"}
                 aria-label="Switch to Admin console"
                 data-testid="header-persona-admin"
-                className={`min-h-[38px] px-2.5 sm:px-3 py-1 rounded-full text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap ${
+                title="Admin"
+                className={`min-h-[38px] min-w-[40px] px-2 min-[440px]:px-2.5 sm:px-3 py-1 relative rounded-full text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap ${
                   persona === "admin"
                     ? "bg-[#A30F2D] text-white shadow-xs"
                     : "text-[#667085] hover:text-[#171C26]"
                 }`}
               >
                 <Shield className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>Admin</span>
+                <span className="hidden min-[440px]:inline">Admin</span>
                 {persona !== "admin" && adminPendingCount > 0 && (
                   <span
                     data-testid="header-persona-pending"
                     aria-label={`${adminPendingCount} admin task${adminPendingCount > 1 ? "s" : ""} pending`}
-                    className="ml-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[#D51F43] text-white text-[9px] font-black leading-[16px] text-center tabular-nums"
+                    className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-[#D51F43] text-white text-[9px] font-black leading-[16px] text-center tabular-nums ring-2 ring-[#F6F7F9]"
                   >
                     {adminPendingCount > 9 ? "9+" : adminPendingCount}
                   </span>

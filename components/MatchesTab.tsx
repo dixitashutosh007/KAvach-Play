@@ -2347,7 +2347,7 @@ export function MatchPayments({
       if (!res.ok) throw new Error(data.error || "Failed to create order");
 
       const options = {
-        key: rzpId,
+        key: data.keyId || rzpId, // the key the server created this order with
         amount: data.amount,
         currency: data.currency,
         name: "Kavach Play",

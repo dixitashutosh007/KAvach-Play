@@ -1,7 +1,9 @@
 /**
  * "Play" wordmark: heavy italic letterforms leaning forward like a batter's
  * drive, with a stitched cricket-ball seam underneath. Matches the installed
- * app tile (public/icons/*). Decorative only — callers provide the accessible name.
+ * app tile (public/icons/*). Colours are the approved palette: primary action
+ * #D51F43, primary brand #A30F2D, gold #D6A52B (seam, as on the app icon).
+ * Decorative only — callers provide the accessible name.
  */
 export function PlayWordmark({ className = "" }: { className?: string }) {
   return (
@@ -10,8 +12,8 @@ export function PlayWordmark({ className = "" }: { className?: string }) {
       data-testid="play-wordmark"
       className={`relative inline-flex items-baseline font-heading font-black italic leading-none tracking-tight -skew-x-6 select-none ${className}`}
     >
-      <span className="text-scarlet">P</span>
-      <span className="text-deep-wine">lay</span>
+      <span className="text-[#D51F43]">P</span>
+      <span className="text-[#A30F2D]">lay</span>
       <svg
         viewBox="0 0 100 10"
         preserveAspectRatio="none"
@@ -25,7 +27,7 @@ export function PlayWordmark({ className = "" }: { className?: string }) {
           strokeLinecap="round"
           strokeDasharray="4 3"
           vectorEffect="non-scaling-stroke"
-          className="text-scarlet"
+          className="text-[#D6A52B]"
         />
       </svg>
     </span>

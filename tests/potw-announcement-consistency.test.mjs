@@ -139,7 +139,24 @@ test("useStore & app/page.tsx keep Club posts live, prevent duplicate deletes, a
   assert.match(storeSrc, /deletingPostIdsRef/);
   assert.match(storeSrc, /deletingBadgeIdsRef/);
   assert.match(storeSrc, /\/api\/admin\/player-of-weekend\?weekendId=/);
-  assert.match(storeSrc, /if \(k === "kind" \|\| k === "potw"\) continue;/);
+  // POTW / announcement metadata is protected server-side (a190661 moved post edits off the
+  // client): store edits go through the audited APIs, which refuse POTW/announcement posts or
+  // allowlist editable fields, and Firestore rules forbid any direct client write to posts.
+  assert.match(storeSrc, /authedFetch\("\/api\/admin\/posts", \{/);
+  assert.match(storeSrc, /authedFetch\("\/api\/admin\/announcements", \{/);
+  assert.doesNotMatch(storeSrc, /updateDoc\(doc\(db, "posts", postId\), payload\)/);
+  const postsRoute = fs.readFileSync(path.join(root, "app/api/admin/posts/route.ts"), "utf8");
+  assert.match(postsRoute, /if \(oldData\.isAnnouncement === true \|\| oldData\.kind === "potw"\) \{\s*throw new RequestError\(400, "Announcements must be updated via \/api\/admin\/announcements\."\);/);
+  assert.match(postsRoute, /tx\.update\(postRef, \{\s*text,\s*updatedAt: FieldValue\.serverTimestamp\(\),\s*\}\);/);
+  const annRoute = fs.readFileSync(path.join(root, "app/api/admin/announcements/route.ts"), "utf8");
+  assert.match(annRoute, /if \(oldData\.kind === "potw"\) \{\s*throw new RequestError\(400, "POTW announcements must be updated via \/api\/admin\/player-of-weekend\."\);/);
+  const allowed = annRoute.match(/const allowedKeys = \[([^\]]*)\] as const;/);
+  assert.ok(allowed, "announcement PATCH uses an explicit field allowlist");
+  for (const forbidden of ["kind", "potw", "isAnnouncement", "createdAt", "authorId"]) {
+    assert.ok(!allowed[1].includes(`"${forbidden}"`), `${forbidden} is not client-editable`);
+  }
+  const rules = fs.readFileSync(path.join(root, "firestore.rules"), "utf8");
+  assert.match(rules, /match \/posts\/\{postId\} \{\s+allow read: if isSignedIn\(\);\s+allow write: if false;\s+\}/);
   assert.match(pageSrc, /POSTS_TABS = new Set\(\["home", "club"\]\)/);
 });
 

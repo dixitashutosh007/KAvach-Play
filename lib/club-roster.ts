@@ -121,6 +121,21 @@ export function sanitizeCsvCell(v: unknown): string {
   return `"${neutralized.replace(/"/g, '""')}"`;
 }
 
+export type RosterExportScope = "all" | "view";
+
+/**
+ * Players for the admin CSV export. "all" (the default) is the whole main roster —
+ * active AND inactive, independent of the on-screen filters. "view" is exactly the
+ * list currently shown (search, status, membership and sort applied).
+ */
+export function selectRosterExport(
+  players: Player[] = [],
+  scope: RosterExportScope = "all",
+  visiblePlayers: Player[] = [],
+): Player[] {
+  return scope === "view" ? visiblePlayers : filterAndSortRoster(players, { statusFilter: "all", membershipFilter: "all", sortOption: "name" });
+}
+
 export function buildRosterCsv(players: Player[]): string {
   const header = ["Name", "Player ID", "Mobile", "Email", "Cricket Role", "Membership", "Status", "Joined"];
   const rows = players.map((p) => [

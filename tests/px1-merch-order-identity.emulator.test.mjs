@@ -276,6 +276,7 @@ describe("B1: PX-1 merchandise order identity + FIN-004 (Firestore emulator)", {
     const { intentId } = created.json;
     assert.ok(intentId);
     assert.equal(created.json.notes.intentId, intentId);
+    assert.equal(created.json.keyId, "stub_key_id_not_real", "checkout key = the key the order was created with");
     const intent = (await getDocData("razorpayIntents", intentId)).data();
     assert.equal(intent.orderId, created.json.id, "the returned intent owns the returned order");
     assert.equal(createCalls.at(-1).notes.intentId, intentId);
@@ -291,6 +292,7 @@ describe("B1: PX-1 merchandise order identity + FIN-004 (Firestore emulator)", {
     assert.equal(createCalls.length, callsAfterFirst, "no second gateway order");
     assert.equal(second.json.id, first.json.id);
     assert.equal(second.json.notes.reusedExistingOrder, true);
+    assert.equal(second.json.keyId, "stub_key_id_not_real", "reused orders also return the server key");
     assert.equal(second.json.intentId, first.json.intentId);
     assert.equal(second.json.notes.intentId, first.json.intentId);
   });

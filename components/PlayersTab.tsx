@@ -35,6 +35,8 @@ import { PlayerDetailsModal } from "./roster/PlayerDetailsModal";
 import { classifyMatchPayment } from "@/lib/match-finance";
 import {
   buildRosterCsv,
+  selectRosterExport,
+  type RosterExportScope,
   computeRosterSummary,
   filterAndSortRoster,
   formatPlayingInfo,
@@ -82,6 +84,18 @@ export function PlayersTab({
     if (target) setSelectedPlayer(target);
   }, [initialPlayerId, store.players]);
   const [visibleCount, setVisibleCount] = useState(25);
+  const filterRowRef = useRef<HTMLDivElement | null>(null);
+  const [filterRowHasMore, setFilterRowHasMore] = useState(false);
+  const updateFilterRowHint = () => {
+    const el = filterRowRef.current;
+    if (!el) return;
+    setFilterRowHasMore(el.scrollWidth - el.clientWidth - el.scrollLeft > 4);
+  };
+  useEffect(() => {
+    updateFilterRowHint();
+    window.addEventListener("resize", updateFilterRowHint);
+    return () => window.removeEventListener("resize", updateFilterRowHint);
+  }, []);
   // Current Finance Plan per player (Finance/Super Admins only).
   const { assignments: planAssignments, loading: plansLoading, error: plansError } = useFinancePlanAssignments(canViewFinance);
   // Only show plan info once it actually loaded (never a misleading "Regular").
@@ -193,16 +207,25 @@ export function PlayersTab({
     }
   };
 
-  const handleExportCsv = () => {
-    const csv = buildRosterCsv(displayPlayers);
+  // QA-02: the export defaults to the WHOLE roster (incl. inactive); the current
+  // on-screen view is an explicit second option, never inherited silently.
+  const exportAllPlayers = useMemo(() => selectRosterExport(store.players, "all"), [store.players]);
+  const handleExportCsv = (scope: RosterExportScope) => {
+    const rows = selectRosterExport(store.players, scope, displayPlayers);
+    const csv = buildRosterCsv(rows);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `kavach-club-roster-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `kavach-club-roster-${scope === "all" ? "all" : "view"}-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    toast(`Exported ${displayPlayers.length} player(s) to CSV.`, "success");
+    toast(
+      scope === "all"
+        ? `Exported all ${rows.length} player(s) (active and inactive) to CSV.`
+        : `Exported ${rows.length} player(s) from the current view to CSV.`,
+      "success",
+    );
   };
 
   return (
@@ -220,16 +243,37 @@ export function PlayersTab({
           </div>
           {isAdmin && (
             <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                data-testid="roster-export-btn"
-                onClick={handleExportCsv}
-                className="min-h-[40px] px-3 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer transition"
-                title="Export filtered roster as CSV"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Export</span>
-              </button>
+              <details className="relative" data-testid="roster-export-menu">
+                <summary
+                  data-testid="roster-export-btn"
+                  aria-label="Export roster as CSV"
+                  title="Export roster as CSV"
+                  className="min-h-[40px] min-w-[40px] px-3 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition list-none [&::-webkit-details-marker]:hidden"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Export</span>
+                </summary>
+                <div className="absolute right-0 top-full mt-1.5 z-30 w-60 rounded-xl border border-border bg-white p-1.5 text-[#171C26] shadow-lg">
+                  <button
+                    type="button"
+                    data-testid="roster-export-all"
+                    onClick={(e) => { handleExportCsv("all"); (e.currentTarget.closest("details") as HTMLDetailsElement).open = false; }}
+                    className="w-full min-h-[44px] rounded-lg px-3 py-2 text-left hover:bg-[#FCE8ED] cursor-pointer"
+                  >
+                    <span className="block text-xs font-bold">All players ({exportAllPlayers.length})</span>
+                    <span className="block text-[11px] text-[#667085]">Active and inactive</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="roster-export-view"
+                    onClick={(e) => { handleExportCsv("view"); (e.currentTarget.closest("details") as HTMLDetailsElement).open = false; }}
+                    className="w-full min-h-[44px] rounded-lg px-3 py-2 text-left hover:bg-[#FCE8ED] cursor-pointer"
+                  >
+                    <span className="block text-xs font-bold">Current view ({displayPlayers.length})</span>
+                    <span className="block text-[11px] text-[#667085]">Search and filters as shown</span>
+                  </button>
+                </div>
+              </details>
               <button
                 type="button"
                 data-testid="roster-add-player-btn"
@@ -307,7 +351,12 @@ export function PlayersTab({
           />
         </div>
 
+        {/* QA-04: on narrow screens the row scrolls sideways; a fade + chevron button on the
+            right shows that more filters (incl. the Active/Inactive "Show" control) follow. */}
+        <div className="relative">
         <div
+          ref={filterRowRef}
+          onScroll={updateFilterRowHint}
           data-testid="roster-filter-row"
           className="flex items-center gap-2 overflow-x-auto no-scrollbar whitespace-nowrap"
         >
@@ -392,6 +441,22 @@ export function PlayersTab({
               </button>
             </div>
           )}
+        </div>
+        {filterRowHasMore && (
+          <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pl-8 bg-gradient-to-l from-white via-white/90 to-transparent">
+            <button
+              type="button"
+              data-testid="roster-more-filters"
+              aria-label="Show more filters, including active and inactive players"
+              title="More filters"
+              onClick={() => filterRowRef.current?.scrollTo({ left: filterRowRef.current.scrollWidth, behavior: "smooth" })}
+              className="pointer-events-auto min-h-[40px] min-w-[40px] rounded-xl border border-border bg-white text-[#A30F2D] shadow-xs flex items-center justify-center cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+        </div>
         {statusFilter !== "active" && (
           <div
             data-testid="roster-status-chip"
@@ -407,7 +472,6 @@ export function PlayersTab({
             </button>
           </div>
         )}
-        </div>
       </div>
 
       {isAdmin && <DuplicatePlayersReport store={store} />}

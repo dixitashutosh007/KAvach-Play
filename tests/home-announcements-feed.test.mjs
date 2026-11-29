@@ -139,10 +139,12 @@ describe("Announcement composer", () => {
       assert.doesNotMatch(home, re);
     }
   });
-  it("Firestore rules still restrict post creation to admins (unchanged)", () => {
+  it("Firestore rules allow no client post creation at all (announcements are created by the admin API)", () => {
     const rules = src("firestore.rules");
-    const block = rules.slice(rules.indexOf("match /posts/{postId}"), rules.indexOf("match /posts/{postId}") + 220);
-    assert.match(block, /allow create: if isAnyAdmin\(\);/);
+    const block = rules.slice(rules.indexOf("match /posts/{postId}"), rules.indexOf("match /posts/{postId}") + 120);
+    assert.match(block, /allow write: if false;/);
+    assert.doesNotMatch(block, /allow (create|update|delete)/);
+    assert.match(src("app/api/admin/announcements/route.ts"), /tx\.create\(postRef, payload\)/);
   });
 });
 

@@ -532,11 +532,14 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Feed posts, announcements and Player-of-the-Weekend posts are written ONLY by the
+    // audited server APIs (/api/admin/posts, /api/admin/announcements,
+    // /api/admin/player-of-weekend; Admin SDK). Those APIs enforce role checks, field
+    // allowlists and the immutability of announcement / POTW metadata (isAnnouncement,
+    // kind, potw); a direct client write would bypass all of that and the audit trail.
     match /posts/{postId} {
       allow read: if isSignedIn();
-      allow create: if isAnyAdmin();
-      allow update: if isAnyAdmin();
-      allow delete: if isAnyAdmin();
+      allow write: if false;
     }
 
     match /notifications/{notifId} {

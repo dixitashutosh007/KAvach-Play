@@ -463,7 +463,7 @@ export function ShopTab({
         const onlineOrderContext = buildOrderContext(selectedMerch, finalPrice);
 
         const options = {
-          key: keyId,
+          key: orderData.keyId || keyId, // the key the server created this order with
           amount: orderData.amount,
           currency: orderData.currency,
           name: "Club Merchandise",
