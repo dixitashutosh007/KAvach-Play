@@ -179,6 +179,7 @@ const FINANCE_ASSIGNMENT_SELECT = [
 
 /**
  * GET /api/admin/search?q=<query>&limit=<perCategoryLimit>
+ * GET /api/admin/search?warm=1 — prefetch the caller's role-scoped dataset (no results returned)
  *
  * Server-side, role-enforced Admin Global Search.
  * - Super Admin: all permitted club and financial categories.
@@ -193,8 +194,11 @@ export async function GET(req: Request) {
   if (!guard.ok) return guard.response;
 
   const url = new URL(req.url);
+  // ?warm=1 (sent when an admin opens search): same auth, role scoping and rate limit; loads the
+  // role's search dataset into the server cache so the first real query is fast. Returns no data.
+  const warm = url.searchParams.get("warm") === "1";
   const rawQuery = (url.searchParams.get("q") || "").trim();
-  if (rawQuery.length < 2) {
+  if (!warm && rawQuery.length < 2) {
     return NextResponse.json(
       { error: "Search query must be at least 2 non-whitespace characters." },
       { status: 400 },
@@ -398,6 +402,9 @@ export async function GET(req: Request) {
       );
     }
     const { dataset, cacheHit } = await datasetPromise;
+    if (warm) {
+      return NextResponse.json({ warmed: true, meta: { cacheHit, durationMs: Date.now() - startedAt } });
+    }
 
     const results = executeAdminSearch(dataset, rawQuery, roles, perCategoryLimit);
     return NextResponse.json({

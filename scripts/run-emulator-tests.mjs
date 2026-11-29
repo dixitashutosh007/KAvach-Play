@@ -47,6 +47,9 @@ function findJavaBin() {
 const env = { ...process.env };
 env.NODE_ENV = "test";
 env.KAVACH_TEST_AUTH_BYPASS = "true";
+// Test isolation: files run one at a time and each starts from an empty emulator database
+// (tests/helpers/emulator-isolation.mjs), so suites cannot see each other's data.
+env.KAVACH_EMULATOR_RESET_PER_FILE = "1";
 const javaDir = findJavaBin();
 if (javaDir) {
   env.PATH = `${javaDir}${path.delimiter}${env.PATH || ""}`;
@@ -64,7 +67,7 @@ const result = spawnSync(
     "firestore,auth",
     "--project",
     "demo-kavach-play",
-    `node --test ${target}`,
+    `node --test --test-concurrency=1 --import ./tests/helpers/emulator-isolation.mjs ${target}`,
   ],
   {
     stdio: "inherit",

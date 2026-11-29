@@ -722,3 +722,35 @@ test("executeAdminSearch excludes orphaned badges and catches referencing delete
     ["c-ok"],
   );
 });
+
+test("GET /api/admin/search?warm=1 warms the role-scoped cache without returning data, under the same auth", async () => {
+  const prevBypass = process.env.KAVACH_TEST_AUTH_BYPASS;
+  const prevEnv = process.env.NODE_ENV;
+  process.env.KAVACH_TEST_AUTH_BYPASS = "true";
+  process.env.NODE_ENV = "test";
+  const queried = [];
+  setAuthDbForTesting(createMockDb(queried, {}));
+  try {
+    assert.equal((await adminSearchGET(new Request("http://localhost/api/admin/search?warm=1"))).status, 401);
+    const player = await adminSearchGET(new Request("http://localhost/api/admin/search?warm=1", { headers: { "x-test-uid": "u-p", "x-test-roles": "player" } }));
+    assert.equal(player.status, 403);
+    assert.equal(queried.length, 0, "rejected callers trigger no dataset reads");
+
+    const club = await adminSearchGET(new Request("http://localhost/api/admin/search?warm=1", { headers: { "x-test-uid": "u-club", "x-test-roles": "clubAdmin" } }));
+    assert.equal(club.status, 200);
+    const body = await club.json();
+    assert.equal(body.warmed, true);
+    assert.equal(body.groups, undefined, "warm responses carry no search results");
+    assert.equal(body.totalCount, undefined);
+    assert.ok(queried.includes("players"), "the role's dataset was loaded");
+    assert.equal(queried.includes("payments"), false, "Club Admin warm-up still never reads financial collections");
+
+    // Without warm=1 the query rules are unchanged.
+    const noQ = await adminSearchGET(new Request("http://localhost/api/admin/search", { headers: { "x-test-uid": "u-club", "x-test-roles": "clubAdmin" } }));
+    assert.equal(noQ.status, 400);
+  } finally {
+    setAuthDbForTesting(null);
+    process.env.KAVACH_TEST_AUTH_BYPASS = prevBypass;
+    process.env.NODE_ENV = prevEnv || "test";
+  }
+});

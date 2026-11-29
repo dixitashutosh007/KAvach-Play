@@ -33,6 +33,9 @@ import type { AdminDestination } from "@/lib/admin-navigation";
 const SEARCH_DEBOUNCE_MS = 150;
 const INITIAL_CATEGORY_LIMIT = 4;
 const CLIENT_CACHE_TTL_MS = 30_000;
+/** At most one cache-warm request per this interval (the server cache lives ~30 s). */
+const WARM_INTERVAL_MS = 25_000;
+let lastWarmAt = 0;
 
 export interface SavedAdminSearchState {
   query: string;
@@ -77,6 +80,21 @@ export function useAdminGlobalSearch({
   const abortRef = useRef<AbortController | null>(null);
   const requestIdRef = useRef(0);
   const queryCacheRef = useRef<Map<string, { data: AdminSearchResponse; expiresAt: number }>>(new Map());
+
+  // Opening search warms the server's role-scoped search cache while the admin is still typing,
+  // so the first real query does not pay the dataset load. Best effort: failures are ignored.
+  useEffect(() => {
+    if (!enabled) return;
+    const now = Date.now();
+    if (now - lastWarmAt < WARM_INTERVAL_MS) return;
+    lastWarmAt = now;
+    const isSyntheticTest =
+      process.env.NODE_ENV !== "production" &&
+      typeof window !== "undefined" &&
+      (window as unknown as { __KAVACH_TEST_USER__?: unknown }).__KAVACH_TEST_USER__ !== undefined;
+    const fetchFn = isSyntheticTest ? fetch : authedFetch;
+    fetchFn("/api/admin/search?warm=1").catch(() => {});
+  }, [enabled]);
 
   useEffect(() => {
     if (initialResults) {

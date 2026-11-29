@@ -75,4 +75,11 @@ describe("Admin search: payments scan reads fee records only", () => {
     assert.ok(route.indexOf("const rate = await ratePromise;") < route.indexOf("executeAdminSearch(dataset"));
     assert.match(route, /if \(!rate\.allowed\) \{\s*return NextResponse\.json\(/);
   });
+  it("opening search warms the cache at most once per 25 s and ignores failures", () => {
+    const c = fs.readFileSync("components/search/AdminGlobalSearch.tsx", "utf8");
+    assert.match(c, /const WARM_INTERVAL_MS = 25_000;/);
+    assert.match(c, /if \(now - lastWarmAt < WARM_INTERVAL_MS\) return;/);
+    assert.match(c, /fetchFn\("\/api\/admin\/search\?warm=1"\)\.catch\(\(\) => \{\}\);/);
+    assert.match(c, /\}, \[enabled\]\);/);
+  });
 });

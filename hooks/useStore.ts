@@ -23,7 +23,6 @@ import {
   AppConfig,
   AppUser,
   Post,
-  PostComment,
   SubscriptionPlan,
   SubscriptionHistory,
   Notification,
@@ -2922,38 +2921,6 @@ export function useStore(user: User | null, readOnly: boolean = false) {
     }
   };
 
-  const addComment = async (
-    postId: string,
-    userId: string,
-    userName: string,
-    text: string,
-  ) => {
-    const existingPost = posts.find((p) => p.id === postId);
-    if (!existingPost) return;
-
-    const newComment: PostComment = {
-      id: crypto.randomUUID(),
-      userId,
-      userName,
-      text,
-      createdAt: new Date().toISOString(), // Or use server timestamp appropriately, but simple string is easier for embedded array
-    };
-
-    const updatedComments = [...(existingPost.comments || []), newComment];
-
-    try {
-      await updateDoc(doc(db, "posts", postId), {
-        comments: updatedComments,
-      });
-    } catch (err) {
-      handleFirestoreError(
-        err,
-        OperationType.UPDATE,
-        `posts/${postId}/addComment`,
-      );
-    }
-  };
-
   const addSubscriptionPlan = async (
     plan: Omit<SubscriptionPlan, "id" | "createdAt" | "updatedAt">,
   ) => {
@@ -3316,7 +3283,6 @@ export function useStore(user: User | null, readOnly: boolean = false) {
     deleteAnnouncement,
     updatePost,
     deletePost,
-    addComment,
     refreshAppConfig,
     refreshGrounds,
     refreshSubscriptionPlans,
