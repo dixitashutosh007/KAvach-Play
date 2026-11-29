@@ -18,7 +18,6 @@ import {
   ShieldCheck,
   Plus,
   Trash2,
-  Calendar,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
@@ -188,43 +187,6 @@ export function SettingsTab({
   >(null);
   const [seedStatus, setSeedStatus] = useState("");
 
-  // Google Calendar sync (public match calendar)
-  const [googleCalendarId, setGoogleCalendarId] = useState(
-    store.appConfig?.googleCalendarId || "",
-  );
-  const [calStatus, setCalStatus] = useState<{
-    checked: boolean;
-    ok: boolean;
-    email?: string;
-    calendarId?: string;
-    error?: string;
-  }>({ checked: false, ok: false });
-  const [calBusy, setCalBusy] = useState<"" | "test">("");
-
-  const checkCalendarStatus = async () => {
-    setCalBusy("test");
-    try {
-      const res = await authedFetch("/api/calendar/sync", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "status" }),
-      });
-      const text = await res.text();
-      const json = text ? JSON.parse(text) : {};
-      setCalStatus({
-        checked: true,
-        ok: !!json.ok,
-        email: json.serviceAccountEmail,
-        calendarId: json.calendarId,
-        error: json.error || (!text ? "Empty response from server" : undefined),
-      });
-    } catch (err: any) {
-      setCalStatus({ checked: true, ok: false, error: err?.message || String(err) });
-    } finally {
-      setCalBusy("");
-    }
-  };
-
   // Re-seed every appConfig-derived local state whenever store.appConfig
   // updates. Without this, useState(store.appConfig?.foo || "default")
   // runs once at mount — if appConfig hasn't hydrated yet, all fields
@@ -282,7 +244,6 @@ export function SettingsTab({
       enablePlayerAvailability:
         cfg.matchConfiguration?.enablePlayerAvailability ?? false,
     });
-    setGoogleCalendarId(cfg.googleCalendarId || "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store.appConfig]);
 
@@ -429,15 +390,6 @@ export function SettingsTab({
     e.preventDefault();
     if (!isAdmin) return;
     try {
-      // Extract calendar ID from a pasted embed URL or raw ID.
-      let calId = googleCalendarId.trim();
-      if (calId) {
-        try {
-          const u = new URL(calId);
-          const src = u.searchParams.get("src");
-          if (src) calId = src;
-        } catch {}
-      }
 
       await store.updateAppConfig({
         clubName,
@@ -462,7 +414,6 @@ export function SettingsTab({
         isStudioEnabled,
         features,
         matchConfiguration,
-        googleCalendarId: calId || undefined,
       });
       if (setPreviewTheme) setPreviewTheme(null);
       toast("Settings saved successfully.", "success");
@@ -1456,80 +1407,6 @@ export function SettingsTab({
             )}
           </div>
         </form>
-      </div>
-
-      {/* Google Calendar integration — one-time SETUP (calendar ID + service-account
-          access). Day-to-day sync/check/reset lives in Match Center → Google Calendar tools,
-          which reads the calendar ID saved here. Matches also auto-push on create/edit/delete. */}
-      <div className="bg-surface rounded-xl overflow-hidden mt-6">
-        <div className="w-full bg-surface-hover px-4 py-3 border-b border-border flex items-center justify-between">
-          <span className="font-bold text-[12px] uppercase tracking-widest text-text-primary flex items-center gap-2">
-            <Calendar className="w-4 h-4" /> Google Calendar Integration
-          </span>
-        </div>
-        <div className="p-4 space-y-3">
-          <p className="text-[11px] text-text-muted leading-relaxed">
-            Connects the club&apos;s public Google Calendar to the app. Matches are added,
-            updated and removed on it automatically. Paste the calendar link below and
-            save settings, then share the calendar with the service-account email
-            (with <b>&quot;Make changes to events&quot;</b>). To re-sync, check or reset the
-            calendar, use <b>Match Center → Google Calendar tools</b>.
-          </p>
-
-          <div>
-            <label className="text-[10px] uppercase tracking-widest text-text-muted block mb-1">
-              Google Calendar Link / ID
-            </label>
-            <input
-              type="text"
-              value={googleCalendarId}
-              onChange={(e) => setGoogleCalendarId(e.target.value)}
-              placeholder="Paste Google Calendar embed URL or calendar ID"
-              className="w-full rounded-lg bg-surface-hover border border-border px-3 py-2 text-[11px] text-text-primary font-mono placeholder:text-text-primary/20 focus:outline-none focus:ring-1 focus:ring-accent"
-            />
-            <p className="text-[9px] text-text-primary/30 mt-1">
-              Save settings after pasting. The calendar ID is extracted automatically from the URL.
-            </p>
-          </div>
-
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={checkCalendarStatus}
-              disabled={calBusy !== ""}
-              className="min-h-[44px] rounded-lg border border-border bg-surface-hover hover:bg-surface px-3 py-2 text-xs font-bold uppercase tracking-wider text-text-primary transition disabled:opacity-50"
-            >
-              {calBusy === "test" ? "Testing…" : "Test Connection"}
-            </button>
-          </div>
-
-          {calStatus.checked && (
-            <div className="space-y-2">
-              {calStatus.email && (
-                <div className="bg-surface-hover border border-border rounded-lg p-2">
-                  <div className="text-[9px] uppercase tracking-widest text-text-muted mb-0.5">
-                    Share the calendar with this email
-                  </div>
-                  <div className="text-[11px] font-mono text-text-primary break-all select-all">
-                    {calStatus.email}
-                  </div>
-                </div>
-              )}
-              <div
-                className={`text-[11px] font-bold rounded-lg p-2 ${
-                  calStatus.ok
-                    ? "bg-emerald-50 border border-emerald-200 text-emerald-800"
-                    : "bg-red-50 border border-red-200 text-red-800"
-                }`}
-              >
-                {calStatus.ok
-                  ? "✓ Connected — the app can write to the calendar."
-                  : `✗ Not connected. ${calStatus.error || "Share the calendar with the email above (edit rights)."}`}
-              </div>
-            </div>
-          )}
-
-        </div>
       </div>
 
     </div>

@@ -229,6 +229,11 @@ export async function POST(req: Request) {
 
         const playerSnap = prev.playerId ? await tx.get(db.collection("players").doc(String(prev.playerId))) : null;
         const pName = String(playerSnap?.data()?.name || prev.playerId || "Player");
+        // Squad removal = an active squad row (Unpaid / Paid / Waived) set to Not Playing. The row
+        // and any Finance Plan assignment are kept; the audit names the operation explicitly.
+        const isSquadRemoval = status === "Not Playing" && prev.status !== "Not Playing";
+        const isBulkRemoval = isSquadRemoval && body.removalMode === "bulk";
+        const removedLabel = prev.guestName ? `guest "${String(prev.guestName)}" (guest of ${pName})` : pName;
 
         const updates: Record<string, unknown> = {
           status,
@@ -303,6 +308,14 @@ export async function POST(req: Request) {
           });
         }
 
+        if (isSquadRemoval) {
+          changes.push(
+            { field: "operation", newValue: isBulkRemoval ? "bulk_squad_removal" : "squad_removal" },
+            { field: "playerId", newValue: String(prev.playerId || "") },
+            { field: "matchId", newValue: matchId },
+          );
+        }
+
         await writeServerAudit(
           db,
           {
@@ -313,9 +326,11 @@ export async function POST(req: Request) {
             action: status === "Paid" ? "paid" : "status_change",
             entity: "payment",
             entityId: paymentId,
-            entityLabel: `${pName} - ${match.opponent || matchId}`,
+            entityLabel: `${removedLabel} - ${match.opponent || matchId}`,
             changes,
-            summary: `${pName} ${status === "Paid" ? "paid" : `status → ${status}`} for match ${matchLabel}`,
+            summary: isSquadRemoval
+              ? `Squad removal${isBulkRemoval ? " (bulk)" : ""}: ${removedLabel} [player ${String(prev.playerId || "-")}] removed from the squad for match ${matchLabel} [match ${matchId}] by ${actorName}. Status ${String(prev.status || "-")} → Not Playing; payment record kept, Finance Plan assignment unchanged.`
+              : `${pName} ${status === "Paid" ? "paid" : `status → ${status}`} for match ${matchLabel}`,
           },
           tx,
         );

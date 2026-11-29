@@ -2532,7 +2532,7 @@ export function MatchPayments({
 
       setBulkRemovingSquad(true);
       const { succeeded, failed } = await runBulkOperations(targets, async (row) => {
-        await store.updatePaymentStatus(row.payment.id, "Not Playing", match.id);
+        await store.updatePaymentStatus(row.payment.id, "Not Playing", match.id, undefined, undefined, undefined, undefined, undefined, undefined, "bulk");
       });
       if (failed.length === 0) {
         toast(`Removed ${succeeded.length} player(s) from the squad.`, "success");

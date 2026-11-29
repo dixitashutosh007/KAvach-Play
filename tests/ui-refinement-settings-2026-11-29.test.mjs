@@ -74,12 +74,19 @@ describe("Player Roster: Active by default, status as a secondary control", () =
 
 describe("Settings audit", () => {
   const s = src("components/SettingsTab.tsx");
-  it("Google Calendar Integration is retained as setup; the duplicate resync button is retired from Settings", () => {
-    assert.match(s, /Google Calendar Integration/);
-    assert.match(s, /Match Center → Google Calendar tools/);
-    assert.match(s, /onClick=\{checkCalendarStatus\}/);
-    assert.doesNotMatch(s, /Resync All Matches|resyncCalendar/);
-    // Backend action is untouched (other callers / future use).
+  it("Google Calendar configuration moved to Match Center: Settings no longer holds, saves or clears it", () => {
+    assert.doesNotMatch(s, /googleCalendarId|checkCalendarStatus|Google Calendar Integration|Resync All Matches/);
+    const tb = src("components/MatchToolbar.tsx");
+    // Same field, same update mechanism, inside the existing collapsed tools section.
+    const config = tb.slice(tb.indexOf('data-testid="calendar-config"'));
+    assert.ok(tb.indexOf('<details') < tb.indexOf('data-testid="calendar-config"'), "config sits inside the collapsed section");
+    assert.match(tb, /await store\.updateAppConfig\(\{ googleCalendarId: pendingId \}\);/);
+    assert.match(tb, /if \(!pendingId\) \{/); // empty never saved -> the existing ID is preserved
+    assert.match(tb, /body: JSON\.stringify\(\{ action: "status" \}\)/); // Test Connection
+    assert.match(config, /Share the calendar with this email/);
+    assert.match(config, /data-testid="calendar-config-state"/);
+    assert.match(tb, /const canEditConfig = Boolean\(hasAdminClaim\);/); // appConfig writes stay Super Admin only
+    for (const id of ["cal-sync", "cal-check", "cal-reset", "cal-view", "cal-export"]) assert.ok(tb.includes(`data-testid="${id}"`), id);
     assert.match(src("app/api/calendar/sync/route.ts"), /action: "resync"/);
   });
   it("email template editor offers the templates senders actually read", () => {

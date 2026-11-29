@@ -197,9 +197,16 @@ export async function POST(req: Request) {
           updatedAt: FieldValue.serverTimestamp(),
         });
         await audit(tx, paymentId, "payment", `${playerName} · vs ${match.opponent || "Match"} (${match.date})`,
-          `Refunded ${inr(amount)} to ${playerName} (${method.replace("_", " ")}, ref ${reference})${removeFromSquad ? " and removed from the squad" : ""}. Reason: ${reason}`,
+          `Refunded ${inr(amount)} to ${playerName} (${method.replace("_", " ")}, ref ${reference})${removeFromSquad ? ` and removed from the squad (squad removal: player ${p.playerId}, match ${matchId}; payment record kept)` : ""}. Reason: ${reason}`,
           [
             { field: "status", oldValue: "Paid", newValue: resultStatus },
+            ...(removeFromSquad
+              ? [
+                  { field: "operation", newValue: "refund_and_squad_removal" },
+                  { field: "playerId", newValue: String(p.playerId || "") },
+                  { field: "matchId", newValue: matchId },
+                ]
+              : []),
             { field: "refund", newValue: `${inr(amount)} ${method}` },
             { field: "reference", newValue: reference },
             { field: "reason", newValue: reason },

@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
-import { CalendarCheck, ChevronDown, RefreshCw, ExternalLink, Download, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { CalendarCheck, ChevronDown, RefreshCw, ExternalLink, Download, Trash2, Save, PlugZap } from "lucide-react";
 import { useStore } from "@/hooks/useStore";
+import { useAuth } from "@/components/AuthProvider";
+import { useToast } from "@/components/ui/Toast";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { authedFetch } from "@/lib/authed-fetch";
 import { formatDate } from "@/lib/utils";
@@ -32,6 +34,70 @@ export function MatchToolbar({ store }: { store: ReturnType<typeof useStore> }) 
   const [syncMsg, setSyncMsg] = useState("");
 
   const calendarId = store.appConfig?.googleCalendarId;
+  const { hasAdminClaim } = useAuth();
+  const { toast } = useToast();
+
+  // ── Google Calendar configuration (moved from Settings). Same appConfig.googleCalendarId
+  // field and the same Super-Admin-only write (firestore.rules appConfig); other admins see
+  // the saved calendar and can test the connection. ─────────────────────────────────────
+  const canEditConfig = Boolean(hasAdminClaim);
+  const [calInput, setCalInput] = useState(calendarId || "");
+  useEffect(() => { setCalInput(calendarId || ""); }, [calendarId]);
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [connection, setConnection] = useState<{ ok: boolean; email?: string; calendarId?: string; error?: string } | null>(null);
+
+  /** A pasted embed/share URL becomes its `src` calendar ID; a raw ID is kept as typed. */
+  const extractCalendarId = (raw: string) => {
+    const v = raw.trim();
+    try {
+      const src = new URL(v).searchParams.get("src");
+      if (src) return src;
+    } catch {}
+    return v;
+  };
+  const pendingId = extractCalendarId(calInput);
+  const configDirty = pendingId !== (calendarId || "");
+
+  const saveCalendarConfig = async () => {
+    if (!pendingId) {
+      toast("Enter the Google Calendar link or ID. An empty value is not saved, so the current calendar is kept.", "error");
+      return;
+    }
+    setSavingConfig(true);
+    try {
+      await store.updateAppConfig({ googleCalendarId: pendingId });
+      setConnection(null);
+      toast("Calendar configuration saved.", "success");
+    } catch (err: any) {
+      toast(`Could not save the calendar configuration: ${err?.message || String(err)}`, "error");
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const testConnection = async () => {
+    setTesting(true);
+    try {
+      const res = await authedFetch("/api/calendar/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "status" }),
+      });
+      const text = await res.text();
+      const json = text ? JSON.parse(text) : {};
+      setConnection({
+        ok: !!json.ok,
+        email: json.serviceAccountEmail,
+        calendarId: json.calendarId,
+        error: json.error || (!text ? "Empty response from server" : undefined),
+      });
+    } catch (err: any) {
+      setConnection({ ok: false, error: err?.message || String(err) });
+    } finally {
+      setTesting(false);
+    }
+  };
   const calendarUrl = calendarId
     ? `https://calendar.google.com/calendar/embed?src=${encodeURIComponent(calendarId)}`
     : "";
@@ -253,6 +319,84 @@ export function MatchToolbar({ store }: { store: ReturnType<typeof useStore> }) 
       </summary>
 
       <div className="space-y-2 border-t border-border p-3">
+      {/* Configuration: which calendar the app writes to (saved once; matches then sync automatically). */}
+      <section data-testid="calendar-config" className="space-y-2 rounded-xl border border-border bg-surface-hover/60 p-3">
+        <div className="flex items-center justify-between gap-2">
+          <h4 className="text-xs font-black text-text-primary">Calendar connection</h4>
+          <span
+            data-testid="calendar-config-state"
+            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+              connection ? (connection.ok ? "bg-emerald-50 text-emerald-800 border border-emerald-200" : "bg-red-50 text-red-800 border border-red-200")
+              : calendarId ? "bg-surface text-text-secondary border border-border" : "bg-amber-50 text-amber-900 border border-amber-200"
+            }`}
+          >
+            {connection ? (connection.ok ? "Connected" : "Not connected") : calendarId ? "Configured · not tested" : "Not configured"}
+          </span>
+        </div>
+        <p className="text-[11px] leading-relaxed text-text-secondary">
+          Matches are added, updated and removed on this Google Calendar automatically. Paste the calendar link or ID,
+          save, then share the calendar with the service-account email below (&quot;Make changes to events&quot;).
+        </p>
+        <label className="block">
+          <span className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-text-muted">Google Calendar link / ID</span>
+          <input
+            type="text"
+            data-testid="calendar-config-input"
+            value={calInput}
+            onChange={(e) => setCalInput(e.target.value)}
+            readOnly={!canEditConfig}
+            placeholder="https://calendar.google.com/calendar/embed?src=…  or  …@group.calendar.google.com"
+            className="w-full min-h-[44px] rounded-lg border border-border bg-surface px-3 py-2 text-xs text-text-primary focus:border-accent focus:outline-none read-only:text-text-secondary"
+          />
+        </label>
+        {configDirty && pendingId && (
+          <p className="text-[10px] text-text-muted break-all">Will save calendar ID: <span className="font-mono">{pendingId}</span></p>
+        )}
+        {!canEditConfig && (
+          <p className="text-[10px] text-text-muted">Only a Super Admin can change the calendar. You can test the connection.</p>
+        )}
+        <div className="grid grid-cols-2 gap-2">
+          {canEditConfig && (
+            <button
+              type="button"
+              onClick={saveCalendarConfig}
+              disabled={savingConfig || !configDirty || !pendingId}
+              data-testid="calendar-config-save"
+              className={`${btn} bg-brand hover:opacity-90 text-white shadow-xs`}
+            >
+              <Save className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">{savingConfig ? "Saving…" : "Save Calendar"}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={testConnection}
+            disabled={testing}
+            data-testid="calendar-config-test"
+            aria-label="Test the Google Calendar connection"
+            className={`${btn} border border-border bg-surface hover:bg-surface-hover text-text-primary ${canEditConfig ? "" : "col-span-2"}`}
+          >
+            <PlugZap className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">{testing ? "Testing…" : <>Test<span className="hidden sm:inline"> Connection</span></>}</span>
+          </button>
+        </div>
+        {connection && (
+          <div className="space-y-1.5" data-testid="calendar-config-status">
+            {connection.email && (
+              <div className="rounded-lg border border-border bg-surface p-2">
+                <div className="text-[9px] uppercase tracking-widest text-text-muted mb-0.5">Share the calendar with this email</div>
+                <div className="text-[11px] font-mono text-text-primary break-all select-all">{connection.email}</div>
+              </div>
+            )}
+            <div className={`rounded-lg p-2 text-[11px] font-bold ${connection.ok ? "bg-emerald-50 border border-emerald-200 text-emerald-800" : "bg-red-50 border border-red-200 text-red-800"}`}>
+              {connection.ok
+                ? "✓ Connected — the app can write to the calendar."
+                : `✗ Not connected. ${connection.error || "Share the calendar with the email above (edit rights)."}`}
+            </div>
+          </div>
+        )}
+      </section>
+
       {/* The three sync actions share ONE row at every width (3 equal columns on mobile). */}
       <div className="grid grid-cols-3 gap-2 sm:flex sm:items-center" data-testid="calendar-sync-toolbar">
         <button

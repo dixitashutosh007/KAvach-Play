@@ -2102,6 +2102,8 @@ export function useStore(user: User | null, readOnly: boolean = false) {
     manualMethod?: MatchPayment["manualMethod"],
     feeCollectedAmount?: number,
     feeOffsetAmount?: number,
+    /** Audit context for squad removal (status → Not Playing): "bulk" marks a bulk removal. */
+    removalMode?: "single" | "bulk",
   ) => {
     const payment = payments.find((p) => p.id === paymentId);
     const match = matches.find((m) => m.id === matchId);
@@ -2132,6 +2134,7 @@ export function useStore(user: User | null, readOnly: boolean = false) {
             ...(manualMethod ? { manualMethod } : {}),
             ...(resolvedCollected !== undefined ? { feeCollectedAmount: resolvedCollected } : {}),
             ...(feeOffsetAmount !== undefined ? { feeOffsetAmount } : {}),
+            ...(removalMode ? { removalMode } : {}),
             idempotencyKey: crypto.randomUUID(),
           }),
         });
