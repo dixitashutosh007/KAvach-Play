@@ -57,15 +57,19 @@ describe("Player: Shop is an on-demand Club facility", () => {
     const r = src("firestore.rules");
     assert.match(r, /match \/merchandises\/\{merchId\} \{\s*allow read: if isSignedIn\(\);\s*allow write: if isClubAdmin\(\);/);
     assert.match(r, /match \/merchOrders\/\{orderId\} \{\s*allow read: if isAnyAdmin\(\) \|\|/);
-    assert.match(r, /allow update: if \(\s*isClubAdmin\(\)\s*&& !incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasAny\(merchOrderServerOnlyKeys\(\)\)\s*\) \|\| \(/);
+    // Order management is server-only (POST /api/admin/shop/orders, Club/Super Admin, audited):
+    // no client — not even an admin — writes payment, fulfilment or price fields directly.
+    assert.match(r, /match \/merchOrders\/\{orderId\} \{[\s\S]*?allow create: if false;[\s\S]*?allow delete: if false;/);
+    assert.doesNotMatch(r.slice(r.indexOf("match /merchOrders/{orderId}"), r.indexOf("match /polls/{pollId}")), /isClubAdmin\(\)/);
+    assert.match(src("app/api/admin/shop/orders/route.ts"), /const guard = await requireClubAdmin\(req\);/);
   });
   it("server blocks new purchases when disabled (order route) and rules block direct player order writes", () => {
     assert.match(src("lib/razorpay-order.ts"), /await assertShopOpen\(db\);/);
     assert.match(src("app/api/razorpay/order/route.ts"), /if \(err instanceof ShopClosedError\)/);
-    assert.match(src("firestore.rules"), /allow create: if isClubAdmin\(\)\s*&& isValidId\(orderId\)/);
+    assert.match(src("firestore.rules"), /match \/merchOrders\/\{orderId\} \{[\s\S]*?allow create: if false;/);
     assert.ok(!src("firestore.rules").includes("allow create: if isSignedIn()\n        && isShopEnabled()"));
   });
   it("Shop purchases appear in the existing payment history as 'Shop: <item>'", () => {
-    assert.match(src("components/FinanceTab.tsx"), /title: `Shop: \$\{o\.merchName\}`/);
+    assert.match(src("components/FinanceTab.tsx"), /title: `Shop: \$\{o\.merchName\}/);
   });
 });

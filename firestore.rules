@@ -779,36 +779,34 @@ service cloud.firestore {
     }
 
     // Shop orders: every admin (incl. Finance) may READ them — they are payment
-    // records in Finance / Payment History. Players cannot create orders directly
-    // in Firestore (player orders go through /api/razorpay/order + webhook).
-    // Manual orders and order management are Club Admin / Super Admin only, and
-    // server-only payment/provenance fields can NEVER be written by any client.
+    // records in Finance / Payment History; a player reads only their own.
+    // Every order is CREATED by the server (POST /api/shop/orders for Store / admin
+    // manual orders, the Razorpay webhook for online checkouts) and every
+    // consequential change — payment, cash collection, fulfilment, price, deletion —
+    // goes through POST /api/admin/shop/orders (Club / Super Admin, server-audited).
+    // No client may create or delete an order or write payment, fulfilment, price,
+    // ownership or provenance fields.
     function merchOrderServerOnlyKeys() {
-      return ['trustedSource', 'intentId', 'priceSnapshot', 'razorpayPaymentId', 'gatewayPaymentId'];
+      return ['trustedSource', 'intentId', 'priceSnapshot', 'razorpayPaymentId', 'gatewayPaymentId',
+        'priceBreakdown', 'paymentHistory', 'paymentMethod', 'paidAt', 'cashCollectedByUid',
+        'cashCollectedByName', 'cashCollectedAt', 'cashReversals', 'fulfilmentHistory', 'deliveredAt',
+        'createdByUid', 'createdByName', 'orderSource'];
     }
 
     match /merchOrders/{orderId} {
       allow read: if isAnyAdmin() || (isSignedIn() && isSelf(resource.data.playerId));
-      allow create: if isClubAdmin()
-        && isValidId(orderId)
-        && isValidMerchOrder(incoming())
-        && incoming().price >= 0
-        && !incoming().keys().hasAny(merchOrderServerOnlyKeys())
-        && incoming().createdAt == request.time;
-      allow update: if (
-        isClubAdmin()
-        && !incoming().diff(existing()).affectedKeys().hasAny(merchOrderServerOnlyKeys())
-      ) || (
-        isSignedIn()
+      allow create: if false;
+      // A player may correct print details on their own order (e.g. jersey name);
+      // nothing financial, no status and no provenance.
+      allow update: if isSignedIn()
         && isSelf(existing().playerId)
         && isValidMerchOrder(incoming())
         && !incoming().diff(existing()).affectedKeys().hasAny([
           'orderStatus', 'merchId', 'merchName', 'paymentStatus', 'price', 'playerId', 'createdAt',
           'isManual', 'quantity', 'customSelections', 'customPriceAdditions'
         ])
-        && !incoming().diff(existing()).affectedKeys().hasAny(merchOrderServerOnlyKeys())
-      );
-      allow delete: if isClubAdmin();
+        && !incoming().diff(existing()).affectedKeys().hasAny(merchOrderServerOnlyKeys());
+      allow delete: if false;
     }
 
     match /polls/{pollId} {

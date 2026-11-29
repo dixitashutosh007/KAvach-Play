@@ -74,11 +74,11 @@ describe("Firestore Security Rules — AST Syntax Validation", () => {
     assert.match(rulesContent, /match \/posts\/\{postId\} \{\s+allow read: if isSignedIn\(\);\s+allow write: if false;\s+\}/);
   });
 
-  it("enforces SEC-006: merchOrders create is Club Admin only and locks server provenance keys", () => {
+  it("enforces SEC-006: merchOrders are created server-side only and server provenance keys are locked", () => {
     assert.match(rulesContent, /function isValidMerchOrder\(data\)/);
     assert.match(rulesContent, /function merchOrderServerOnlyKeys\(\)/);
-    assert.match(rulesContent, /allow create: if isClubAdmin\(\)/);
-    assert.match(rulesContent, /!incoming\(\)\.keys\(\)\.hasAny\(merchOrderServerOnlyKeys\(\)\)/);
+    assert.match(rulesContent, /match \/merchOrders\/\{orderId\} \{[\s\S]*?allow create: if false;/);
+    assert.match(rulesContent, /!incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasAny\(merchOrderServerOnlyKeys\(\)\)/);
   });
 
   it("enforces Finding 1F-08: locks merge lifecycle fields in /players/{playerId} rules", () => {

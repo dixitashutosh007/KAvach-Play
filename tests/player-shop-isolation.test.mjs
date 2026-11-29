@@ -1,33 +1,29 @@
+/**
+ * Player Shop isolation (redesign 2026-11-29): the Player Shop has exactly two sections,
+ * Store and My Orders; no Club / global orders, admin tools or WhatsApp report.
+ * Static source checks (no React renderer in this repository).
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import path from "node:path";
 
-const shopSrc = fs.readFileSync(
-  path.join(process.cwd(), "components/ShopTab.tsx"),
-  "utf8",
-);
+const shopTab = fs.readFileSync("components/ShopTab.tsx", "utf8");
+const player = fs.readFileSync("components/shop/PlayerShop.tsx", "utf8");
 
-test("Player Shop does not expose Club global orders, Admin Shop, or WhatsApp report modal to non-admins", () => {
-  assert.match(
-    shopSrc,
-    /\{isAdmin && \(\s*<button[\s\S]*?setView\("global-list"\)[\s\S]*?Club \(\{store\.merchOrders\.length\}\)/,
-  );
-  assert.match(shopSrc, /\{isAdmin && view === "global-list" && \(/);
-  assert.match(shopSrc, /\{isAdmin && showReportModal && \(/);
+test("ShopTab renders the Admin Shop only for an admin in the Admin persona", () => {
+  assert.match(shopTab, /if \(persona === "admin" && isAdmin\) return <AdminShop /);
+  assert.match(shopTab, /return <PlayerShop /);
 });
 
-test("Player Shop filters hidden merchandise and resets restricted views when !isAdmin", () => {
-  assert.match(shopSrc, /\.filter\(\(m\) => isAdmin \|\| !m\.isHidden\)/);
-  assert.match(
-    shopSrc,
-    /if\s*\(!isAdmin\)\s*\{\s*if\s*\(view === "admin" \|\| view === "global-list"\)\s*\{\s*setView\("catalog"\);/,
-  );
+test("Player Shop has only Store and My Orders, with no admin tools or WhatsApp report", () => {
+  assert.match(player, /\["store", "Store", ShoppingBag\]/);
+  assert.match(player, /\["orders", `My Orders/);
+  for (const forbidden of [/global-list/, /WhatsApp/i, /shopOrderAction/, /AdminShop/, /isManual: true/, /Club \(/]) {
+    assert.doesNotMatch(player, forbidden);
+  }
 });
 
-test("Player Shop myOrders guards against undefined playerProfile/user ids", () => {
-  assert.match(
-    shopSrc,
-    /\(Boolean\(playerProfile\?\.id\) && o\.playerId === playerProfile\?\.id\)\s*\|\|\s*\(Boolean\(user\?\.uid\) && o\.playerId === user\?\.uid\)/,
-  );
+test("Player Shop hides hidden products and shows only the player's own orders", () => {
+  assert.match(player, /\.filter\(\(m\) => !m\.isHidden\)/);
+  assert.match(player, /\.filter\(\(o\) => playerId && o\.playerId === playerId\)/);
 });

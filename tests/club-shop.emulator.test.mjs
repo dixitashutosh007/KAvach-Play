@@ -252,7 +252,7 @@ describe("Club Shop — Firestore rules (merchOrders create)", { skip }, () => {
     await rut.assertSucceeds(getDoc(doc(fin, "merchOrders/o_admin")));
   });
 
-  it("SHOP-R5 Club Admin and Super Admin manage products and orders whether the Shop is enabled or disabled", async () => {
+  it("SHOP-R5 Club Admin and Super Admin manage products whether the Shop is enabled or disabled; order changes go through the audited server route only", async () => {
     const { doc, setDoc, updateDoc } = await import("firebase/firestore");
     for (const shop of [true, false]) {
       await setShop(shop);
@@ -260,9 +260,10 @@ describe("Club Shop — Firestore rules (merchOrders create)", { skip }, () => {
       const club = testEnv.authenticatedContext("club_uid").firestore();
       const sup = testEnv.authenticatedContext("super_uid", { admin: true }).firestore();
       await rut.assertSucceeds(setDoc(doc(club, "merchandises/m_" + shop), { name: "Item", basePrice: 100 }));
-      await rut.assertSucceeds(updateDoc(doc(club, "merchOrders/o_admin"), { orderStatus: "Order Received" }));
       await rut.assertSucceeds(updateDoc(doc(sup, "merchandises/m_cap"), { basePrice: 549 }));
-      await rut.assertSucceeds(updateDoc(doc(sup, "merchOrders/o_admin"), { orderStatus: "Fulfilled" }));
+      // Shop redesign: fulfilment / payment changes are POST /api/admin/shop/orders (server-audited).
+      await rut.assertFails(updateDoc(doc(club, "merchOrders/o_admin"), { orderStatus: "Order Received" }));
+      await rut.assertFails(updateDoc(doc(sup, "merchOrders/o_admin"), { orderStatus: "Fulfilled" }));
     }
   });
 
@@ -285,7 +286,7 @@ describe("Club Shop — Firestore rules (merchOrders create)", { skip }, () => {
     });
     await rut.assertFails(getDoc(doc(p, "merchOrders/o_other")));
     await rut.assertFails(updateDoc(doc(p, "merchOrders/o_other"), { orderStatus: "Fulfilled" }));
-    // Finance Admin cannot create merchOrders; Club Admin may create Unpaid manual orders (without server-only payment keys).
+    // No client creates merchOrders (manual orders are POST /api/shop/orders, Club/Super Admin).
     const fin = testEnv.authenticatedContext("fin_uid").firestore();
     const club = testEnv.authenticatedContext("club_uid").firestore();
     await rut.assertFails(setDoc(doc(fin, "merchOrders", "o_for_p1_fin"), {
@@ -296,7 +297,7 @@ describe("Club Shop — Firestore rules (merchOrders create)", { skip }, () => {
       id: "o_for_p1_club_paid", playerId: "p1", playerName: "P", merchId: "m_cap", merchName: "Cap", price: 499,
       paymentStatus: "Paid", razorpayPaymentId: "pay_fake", trustedSource: "server", orderStatus: "Order Placed", createdAt: serverTimestamp(),
     }));
-    await rut.assertSucceeds(setDoc(doc(club, "merchOrders", "o_for_p1_club"), {
+    await rut.assertFails(setDoc(doc(club, "merchOrders", "o_for_p1_club"), {
       id: "o_for_p1_club", playerId: "p1", playerName: "P", merchId: "m_cap", merchName: "Cap", price: 499,
       paymentStatus: "Unpaid", orderStatus: "Order Placed", createdAt: serverTimestamp(),
     }));

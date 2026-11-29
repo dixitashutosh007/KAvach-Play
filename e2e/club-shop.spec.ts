@@ -54,7 +54,7 @@ test.describe("Player Club: Shop is an on-demand facility", () => {
     await expect(page.getByText("KAvach Match Jersey").first()).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText("Club Cap").first()).toBeVisible();
     await shoot(page, "02-player-shop");
-    await expect(page.getByRole("button", { name: /My Orders \(1\)/ })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /My Orders \(1\)/ })).toBeVisible();
     // Back goes to Club, not a separate navigation layer; bottom/side nav stays Home · Club · Matches.
     expect(await page.locator('[data-testid^="sidebar-player-"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")))).toEqual([
       "sidebar-player-home",
@@ -124,10 +124,10 @@ test.describe("Admin Club: Club Menu and Shop controls", () => {
     await expect(page.locator('[data-testid="club-shop-toggle"]')).toBeEnabled();
     await expect(page.locator('[data-testid="club-shop-toggle"]')).toHaveAttribute("aria-checked", "false");
     await page.locator('[data-testid="club-shop-action-orders"]').click();
-    await expect(page.getByRole("button", { name: /All Customer Orders/ })).toBeVisible();
+    await expect(page.locator('[data-testid="order-workspace"]')).toBeVisible();
     await shoot(page, "08-admin-shop-orders");
     await page.locator('[data-testid="club-shop-action-products"]').click();
-    await expect(page.getByRole("button", { name: /New Item/ })).toBeVisible();
+    await expect(page.locator('[data-testid="product-add"]')).toBeVisible();
   });
 
   test("Shop disabled for players: admins still reach the Shop panel, products and existing orders", async ({ page }) => {
@@ -138,7 +138,7 @@ test.describe("Admin Club: Club Menu and Shop controls", () => {
     await expect(page.locator('[data-testid="club-shop-status"]')).toHaveText("Disabled");
     await expect(page.locator('[data-testid="club-shop-toggle"]')).toHaveAttribute("aria-checked", "false");
     await page.locator('[data-testid="club-shop-action-orders"]').click();
-    await expect(page.getByText("Club Cap").first()).toBeVisible();
+    await expect(page.locator('[data-testid="orders-table"]').getByText("Club Cap").first()).toBeVisible();
     await shoot(page, "09-admin-shop-disabled");
   });
 

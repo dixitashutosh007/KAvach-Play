@@ -123,6 +123,8 @@ export function PlayerFinanceView({
     matchId?: string;
     status: "Paid" | "Unpaid" | "Not Playing" | "Failed" | "Cancelled" | "Waived";
     updatedAtSeconds: number;
+    /** Legacy Shop order with no server price record: the checkout can't verify it, pay the club. */
+    offlineOnly?: boolean;
   };
 
   const unifiedDues: UnifiedDue[] = [];
@@ -163,8 +165,11 @@ export function PlayerFinanceView({
     unifiedDues.push({
       id: `merch_${o.id}`,
       type: "merch",
-      title: `Shop: ${o.merchName}`,
-      subtitle: `Ordered on ${formatDate(new Date((o.createdAt?.seconds || 0) * 1000).toISOString())}`,
+      title: `Shop: ${o.merchName}${(o as any).quantity > 1 ? ` ×${(o as any).quantity}` : ""}`,
+      subtitle: (o as any).trustedSource === "server"
+        ? `Ordered on ${formatDate(new Date((o.createdAt?.seconds || 0) * 1000).toISOString())}`
+        : `Ordered on ${formatDate(new Date((o.createdAt?.seconds || 0) * 1000).toISOString())} • Older order: please pay the club directly`,
+      offlineOnly: (o as any).trustedSource !== "server",
       amount: o.price,
       rawId: o.id,
       playerId: o.playerId,
@@ -243,6 +248,8 @@ export function PlayerFinanceView({
   const [selectedDues, setSelectedDues] = useState<string[]>([]);
 
   const toggleDue = (id: string) => {
+    // Older Shop orders without a server price record are not accepted by the online checkout.
+    if (unifiedDues.some((d) => d.id === id && d.offlineOnly)) return;
     const isLateFee = lateFeeEntries.some((lf) => lf.id === id);
     const linkedMatchSelected = isLateFee && lateFeeEntries.some(
       (lf) => lf.id === id && selectedDues.includes(lf.linkedMatchDueId),
@@ -273,8 +280,8 @@ export function PlayerFinanceView({
   };
 
   const selectAll = () => {
-    if (selectedDues.length >= dues.length) setSelectedDues([]);
-    else setSelectedDues(dues.map((d) => d.id));
+    if (selectedDues.length > 0 && selectedDues.length >= dues.filter((d) => !d.offlineOnly).length) setSelectedDues([]);
+    else setSelectedDues(dues.filter((d) => !d.offlineOnly).map((d) => d.id));
   };
 
   const totalAmountDue = dues
@@ -360,11 +367,9 @@ export function PlayerFinanceView({
                   updates.push(
                     store.updateOtherFeeStatus(mePlayer.id, due.rawId, "Paid", "razorpay"),
                   );
-                } else if (due.type === "merch") {
-                  updates.push(
-                    store.updateMerchOrder(due.rawId, { paymentStatus: "Paid" })
-                  );
                 }
+                // Shop orders (due.type === "merch") are marked Paid only by the Razorpay
+                // webhook (server-verified); the browser never writes merchOrders.
               }
             }
             await Promise.all(updates);
@@ -451,10 +456,6 @@ export function PlayerFinanceView({
                 updates.push(
                   store.updateOtherFeeStatus(mePlayer.id, due.rawId, "Failed"),
                 );
-              } else if (due.type === "merch") {
-                updates.push(
-                  store.updateMerchOrder(due.rawId, { paymentStatus: "Failed" })
-                );
               }
             }
           }
@@ -519,7 +520,8 @@ export function PlayerFinanceView({
                 <div
                   onClick={() => toggleDue(due.id)}
                   key={due.id}
-                  className={`flex items-center justify-between p-3 rounded-lg border transition ${isLockedLateFee ? "cursor-not-allowed" : "cursor-pointer"} ${isSelected ? (isLateFee ? "bg-orange-500/10 border-orange-500/30" : "bg-accent/10 border-accent/30") : "bg-surface-hover border-border hover:bg-surface-hover"}`}
+                  data-offline-only={due.offlineOnly ? "true" : undefined}
+                  className={`flex items-center justify-between p-3 rounded-lg border transition ${isLockedLateFee || due.offlineOnly ? "cursor-not-allowed" : "cursor-pointer"} ${isSelected ? (isLateFee ? "bg-orange-500/10 border-orange-500/30" : "bg-accent/10 border-accent/30") : "bg-surface-hover border-border hover:bg-surface-hover"}`}
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
                     <div
@@ -534,6 +536,10 @@ export function PlayerFinanceView({
                         {isLateFee ? (
                           <span className="bg-orange-500/20 text-orange-400 border border-orange-500/30 px-1.5 py-0.5 rounded text-[8px] uppercase font-black tracking-widest whitespace-nowrap shrink-0">
                             Late Fee
+                          </span>
+                        ) : due.type === "merch" ? (
+                          <span className="bg-scarlet/10 text-scarlet border border-scarlet/30 px-1.5 py-0.5 rounded text-[8px] uppercase font-black tracking-widest whitespace-nowrap shrink-0">
+                            Shop
                           </span>
                         ) : due.type === "other" ? (
                           <span className="bg-purple-500/20 text-purple-400 border border-purple-500/30 px-1.5 py-0.5 rounded text-[8px] uppercase font-black tracking-widest whitespace-nowrap shrink-0">

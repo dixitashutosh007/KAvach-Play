@@ -1,22 +1,31 @@
 /**
- * POST /api/shop/orders
+ * POST /api/shop/orders — server-authoritative, transactional shop order creation.
  *
- * Server-authoritative, transactional shop order creation endpoint.
- * - Requires existing, active `players/{playerId}` document.
- * - For player-created orders, validates account-linking (`userData.playerId` or `uid`).
- * - For admin-created orders, records `createdByUid` / `createdByName` separately.
- * - Rejects unknown custom option keys, invalid choices, missing required options,
- *   and negative/invalid option prices.
- * - Derives `basePrice`, itemized `priceBreakdown`, `totalPrice`, `orderStatus`, and
- *   `paymentStatus: "Unpaid"` exclusively on the server.
+ * Two callers:
+ *  - A player ordering for their OWN linked player record. The Store pays online through the
+ *    Razorpay checkout (/api/razorpay/order + webhook) and uses this route for ₹0 items; an
+ *    order created here unpaid is the player's due (payable from My Dues), as before.
+ *  - A Club Admin / Super Admin placing a MANUAL order on behalf of ANOTHER player
+ *    (`isManual: true`, `paymentMode`):
+ *      "cash" → Paid now; records who collected the cash and when.
+ *      "dues" → Unpaid; the order itself is the player's due (existing merchOrders source of
+ *               truth — no otherFees entry, no second ledger) and is payable through the normal
+ *               My Dues checkout, which requires the server provenance stamped here.
+ *    Admins cannot order for their own linked player record (use the Player Shop) and Finance
+ *    Admins cannot create Shop orders (Shop management is a Club Admin capability, D-22).
+ *
+ * The server derives price (lib/shop.ts priceMerchSelection), fulfilment status (one MOQ rule,
+ * lib/shop.ts) and payment status. Client-supplied price / status fields are ignored.
+ * Idempotent per (actor, idempotencyKey); the order and its audit entry commit together.
  */
 import crypto from "crypto";
 import { NextResponse } from "next/server.js";
 import { FieldValue } from "firebase-admin/firestore";
-import { requireAuth } from "../../../../lib/server-auth.ts";
+import { requireAuth, requireClubAdmin } from "../../../../lib/server-auth.ts";
 import { getServerFirestore } from "../../../../lib/server-db.ts";
 import { writeServerAudit } from "../../../../lib/server-audit.ts";
 import { isSafeId } from "../../../../lib/weekend-ops-server.ts";
+import { ShopPriceError, initialFulfilmentStatus, isProductUnavailable, moqProgress, priceMerchSelection } from "../../../../lib/shop.ts";
 
 class OrderRequestError extends Error {
   status: number;
@@ -39,6 +48,8 @@ function stableNormalize(val: unknown): unknown {
   return val;
 }
 
+const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
+
 export async function POST(req: Request) {
   const auth = await requireAuth(req);
   if (!auth.ok) return auth.response;
@@ -55,30 +66,52 @@ export async function POST(req: Request) {
   if (!isSafeId(merchId) || !isSafeId(playerId)) {
     return NextResponse.json({ error: "Valid merchId and playerId are required." }, { status: 400 });
   }
-
-  const rawQty = body?.quantity !== undefined ? Number(body.quantity) : 1;
-  if (!Number.isInteger(rawQty) || rawQty < 1 || rawQty > 20) {
+  const quantity = body?.quantity !== undefined ? Number(body.quantity) : 1;
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) {
     return NextResponse.json({ error: "Quantity must be an integer between 1 and 20." }, { status: 400 });
   }
-  const quantity = rawQty;
+  if (
+    body?.customSelections !== undefined &&
+    (typeof body.customSelections !== "object" || body.customSelections === null || Array.isArray(body.customSelections))
+  ) {
+    return NextResponse.json({ error: "customSelections must be a key-value object." }, { status: 400 });
+  }
+  const customSelections = (body?.customSelections ?? {}) as Record<string, unknown>;
 
   const db = getServerFirestore();
   const userSnap = await db.collection("appUsers").doc(auth.uid).get();
-  const userData = userSnap.exists ? (userSnap.data() || {}) : {};
-  const isClubOrHigher =
-    Boolean(auth.roles?.has("superAdmin") || auth.roles?.has("clubAdmin") || auth.roles?.has("financeAdmin")) ||
-    Boolean(userData.isClubAdmin || userData.isFinanceAdmin || userData.isSuperAdmin);
-
-  // Account-linking check for non-admin players
-  if (!isClubOrHigher) {
-    const linkedPlayerId = typeof userData.playerId === "string" ? userData.playerId.trim() : "";
-    const matchesLinked = linkedPlayerId ? playerId === linkedPlayerId : playerId === auth.uid;
-    if (!matchesLinked) {
+  const userData = userSnap.exists ? userSnap.data() || {} : {};
+  let linkedPlayerId = (typeof userData.playerId === "string" && userData.playerId.trim()) || auth.playerId || "";
+  const ownPlayerId = linkedPlayerId || auth.uid;
+  // `isManual` from someone ordering for THEMSELVES is ignored (a normal player order, as before).
+  // Ordering for anyone else is a manual order and needs Shop-manager authority, resolved by the
+  // role guard (Club Admin role or the Super Admin claim; Finance Admin alone is not enough —
+  // requireAuth carries no roles).
+  const isManual = body?.isManual === true ? playerId !== ownPlayerId || Boolean(body?.paymentMode) : playerId !== ownPlayerId;
+  if (isManual) {
+    const guard = await requireClubAdmin(req);
+    if (!guard.ok) {
       return NextResponse.json(
-        { error: "You can only place shop orders for your own linked player account." },
+        { error: body?.isManual === true ? "Only a Club Admin or Super Admin can place an order for another player." : "You can only place shop orders for your own linked player account." },
         { status: 403 },
       );
     }
+    linkedPlayerId = linkedPlayerId || guard.playerId || "";
+  }
+
+  let paymentMode: "cash" | "dues" | null = null;
+  if (isManual) {
+    if (linkedPlayerId && linkedPlayerId === playerId) {
+      return NextResponse.json(
+        { error: "You can't place a manual order for your own player profile. Use the Player Shop for personal purchases." },
+        { status: 403 },
+      );
+    }
+    if (body?.paymentMode !== undefined && body.paymentMode !== "cash" && body.paymentMode !== "dues") {
+      return NextResponse.json({ error: "Choose how payment is handled: cash collected or add to the player's dues." }, { status: 400 });
+    }
+    // Default (older clients): add to the player's dues — never Paid without an explicit cash choice.
+    paymentMode = body.paymentMode === "cash" ? "cash" : "dues";
   }
 
   const rawKey = typeof body?.idempotencyKey === "string" ? body.idempotencyKey.trim() : "";
@@ -87,31 +120,18 @@ export async function POST(req: Request) {
       ? `shop_order_${crypto.createHash("sha256").update(`${auth.uid}:shop_order:${merchId}:${playerId}:${rawKey}`).digest("hex").slice(0, 32)}`
       : undefined;
 
-  if (
-    body?.customSelections !== undefined &&
-    (typeof body.customSelections !== "object" || body.customSelections === null || Array.isArray(body.customSelections))
-  ) {
-    return NextResponse.json({ error: "customSelections must be a key-value object." }, { status: 400 });
-  }
-  const customSelections = body?.customSelections as Record<string, unknown> | undefined;
-
+  const details = {
+    size: str(body.size, 40),
+    spec: str(body.spec, 200),
+    jerseyName: str(body.jerseyName, 40),
+    jerseyNumber:
+      body.jerseyNumber !== undefined && body.jerseyNumber !== null && String(body.jerseyNumber).trim()
+        ? String(body.jerseyNumber).trim().slice(0, 10)
+        : undefined,
+  };
   const requestHash = crypto
     .createHash("sha256")
-    .update(
-      JSON.stringify(
-        stableNormalize({
-          merchId,
-          playerId,
-          quantity,
-          size: typeof body.size === "string" ? body.size.trim() : null,
-          spec: typeof body.spec === "string" ? body.spec.trim() : null,
-          customSelections: customSelections ?? null,
-          jerseyName: typeof body.jerseyName === "string" ? body.jerseyName.trim() : null,
-          jerseyNumber: body.jerseyNumber !== undefined && body.jerseyNumber !== null && body.jerseyNumber !== "" ? String(body.jerseyNumber).trim() : null,
-          isManual: isClubOrHigher && body.isManual === true,
-        }),
-      ),
-    )
+    .update(JSON.stringify(stableNormalize({ merchId, playerId, quantity, customSelections, ...details, isManual, paymentMode })))
     .digest("hex");
 
   const actorName = String(userData.name || "Player").slice(0, 120);
@@ -135,144 +155,31 @@ export async function POST(req: Request) {
         tx.get(db.collection("merchOrders").where("merchId", "==", merchId)),
       ]);
 
-      if (!playerSnap.exists) {
-        throw new OrderRequestError(404, `Player ${playerId} not found.`);
-      }
+      if (!playerSnap.exists) throw new OrderRequestError(404, `Player ${playerId} not found.`);
       const playerData = playerSnap.data() || {};
-      if (playerData.disabled === true) {
+      if (playerData.disabled === true || playerData.status === "Disabled") {
         throw new OrderRequestError(409, "Orders cannot be placed for a disabled player account.");
       }
-
-      if (!merchSnap.exists) {
-        throw new OrderRequestError(404, `Product ${merchId} not found.`);
-      }
+      if (!merchSnap.exists) throw new OrderRequestError(404, `Product ${merchId} not found.`);
       const merch = merchSnap.data() || {};
-      if (merch.available === false || merch.inStock === false || merch.isArchived === true || merch.status === "Disabled") {
-        throw new OrderRequestError(409, "This product is currently unavailable.");
+      if (isProductUnavailable(merch)) throw new OrderRequestError(409, "This product is currently unavailable.");
+      // Admins may still record an order for a product that is closed to players (e.g. a late
+      // cash sale); players may only order products that are open.
+      if (!isManual && (merch.status === "Not Accepting Orders" || merch.isHidden === true)) {
+        throw new OrderRequestError(409, "This product is not accepting orders right now.");
       }
-
       const shopEnabled = configSnap.exists ? configSnap.data()?.features?.shop !== false : true;
-      if (!shopEnabled && !isClubOrHigher) {
-        throw new OrderRequestError(403, "Club Shop is currently disabled.");
-      }
+      if (!shopEnabled && !isManual) throw new OrderRequestError(403, "Club Shop is currently disabled.");
 
-      const basePrice = Number(merch.basePrice ?? merch.price);
-      if (!Number.isFinite(basePrice) || basePrice < 0) {
-        throw new OrderRequestError(409, "Product has an invalid configured base price.");
-      }
-
-      // Normalize both `customFields` (production schema) and `customOptions` into one strict map.
-      const fieldMap = new Map<
-        string,
-        {
-          required: boolean;
-          options: Map<string, number>;
-        }
-      >();
-
-      if (Array.isArray(merch.customFields)) {
-        for (const f of merch.customFields as any[]) {
-          const fname = typeof f?.name === "string" ? f.name.trim() : typeof f?.label === "string" ? f.label.trim() : "";
-          if (!fname) continue;
-          const optMap = new Map<string, number>();
-          for (const opt of Array.isArray(f.options) ? f.options : []) {
-            const val = typeof opt?.value === "string" ? opt.value : typeof opt?.label === "string" ? opt.label : "";
-            if (!val) continue;
-            const rawMod =
-              opt.priceModifierType === "Add"
-                ? Number(opt.priceModifierValue ?? 0)
-                : opt.priceModifierType === "Subtract"
-                  ? -1
-                  : Number(opt.priceModifierValue ?? opt.price ?? 0);
-            if (!Number.isFinite(rawMod) || rawMod < 0) {
-              throw new OrderRequestError(409, `Product option '${fname}:${val}' has an invalid or negative price.`);
-            }
-            optMap.set(val, rawMod);
-          }
-          fieldMap.set(fname, { required: f.required !== false, options: optMap });
-        }
-      }
-
-      if (Array.isArray(merch.customOptions)) {
-        for (const opt of merch.customOptions as any[]) {
-          const fname = typeof opt?.label === "string" ? opt.label.trim() : typeof opt?.name === "string" ? opt.name.trim() : "";
-          if (!fname) continue;
-          const optMap = new Map<string, number>();
-          if (Array.isArray(opt.choices)) {
-            for (const c of opt.choices) {
-              const label = typeof c?.label === "string" ? c.label : typeof c?.value === "string" ? c.value : "";
-              if (!label) continue;
-              const p = Number(c?.price ?? 0);
-              if (!Number.isFinite(p) || p < 0) {
-                throw new OrderRequestError(409, `Product option '${fname}:${label}' has an invalid or negative price.`);
-              }
-              optMap.set(label, p);
-            }
-          } else {
-            const p = Number(opt?.price ?? 0);
-            if (!Number.isFinite(p) || p < 0) {
-              throw new OrderRequestError(409, `Product option '${fname}' has an invalid or negative price.`);
-            }
-            optMap.set(fname, p);
-          }
-          fieldMap.set(fname, { required: opt.required !== false, options: optMap });
-        }
-      }
-
-      // 1. Reject unknown custom option keys
-      if (customSelections) {
-        for (const key of Object.keys(customSelections)) {
-          if (!fieldMap.has(key)) {
-            throw new OrderRequestError(400, `Unknown custom option key: '${key}'.`);
-          }
-        }
-      }
-
-      // 2. Validate required options, allowed choice labels, and option prices
-      let customPriceAdditions = 0;
-      const sanitizedSelections: Record<string, string> = {};
-      const breakdownItems: { field: string; choice: string; priceAdd: number }[] = [];
-
-      for (const [fname, def] of fieldMap.entries()) {
-        const rawSel = customSelections ? customSelections[fname] : undefined;
-        const selStr = rawSel !== undefined && rawSel !== null ? String(rawSel).trim() : "";
-        if (def.required && !selStr) {
-          throw new OrderRequestError(400, `Missing required custom option: '${fname}'.`);
-        }
-        if (selStr) {
-          if (!def.options.has(selStr)) {
-            throw new OrderRequestError(400, `Invalid choice '${selStr}' for custom option '${fname}'.`);
-          }
-          const add = def.options.get(selStr)!;
-          if (!Number.isFinite(add) || add < 0) {
-            throw new OrderRequestError(409, `Invalid option price for '${fname}:${selStr}'.`);
-          }
-          customPriceAdditions += add;
-          sanitizedSelections[fname] = selStr;
-          breakdownItems.push({ field: fname, choice: selStr, priceAdd: add });
-        }
-      }
-
-      const unitPrice = basePrice + customPriceAdditions;
-      const authoritativePrice = Math.round(unitPrice * quantity);
-      if (!Number.isFinite(authoritativePrice) || authoritativePrice < 0) {
-        throw new OrderRequestError(409, "Calculated order price is invalid.");
-      }
+      const price = priceMerchSelection(merch, customSelections, quantity);
 
       const merchName = String(merch.name || "Merchandise").slice(0, 160);
-      const playerName = String(playerData.name || actorName).slice(0, 120);
-
-      // Server-authoritative paymentStatus and workflow orderStatus
-      const paymentStatus = "Unpaid";
-      const minOrderQuantity = Math.max(1, Number(merch.minOrderQuantity) || 1);
-      const existingQty = existingOrdersSnap.docs.reduce(
-        (sum, d) => sum + (Number(d.data()?.quantity) || 1),
-        0,
-      );
-      const orderStatus =
-        existingQty + quantity >= minOrderQuantity
-          ? "Ready to Place Order"
-          : "Awaiting Min Order Qnty";
+      const playerName = String(playerData.name || "Player").slice(0, 120);
+      const paid = price.total === 0 || paymentMode === "cash";
+      const paymentStatus = paid ? "Paid" : "Unpaid";
+      const existing = existingOrdersSnap.docs.map((d) => d.data() || {});
+      const orderStatus = initialFulfilmentStatus(merch, existing, { quantity, paid });
+      const nowIso = new Date().toISOString();
 
       const orderId = crypto.randomUUID();
       const orderPayload: Record<string, unknown> = {
@@ -283,33 +190,63 @@ export async function POST(req: Request) {
         playerName,
         createdByUid: auth.uid,
         createdByName: actorName,
+        orderSource: isManual ? "admin" : "player",
         quantity,
-        price: authoritativePrice,
+        price: price.total,
         priceBreakdown: {
-          basePrice,
-          customAdditions: customPriceAdditions,
-          unitPrice,
+          basePrice: price.basePrice,
+          customAdditions: price.customAdditions,
+          unitPrice: price.unitPrice,
           quantity,
-          totalPrice: authoritativePrice,
-          items: breakdownItems,
+          totalPrice: price.total,
+          items: price.items,
         },
-        ...(customPriceAdditions > 0 ? { customPriceAdditions } : {}),
-        status: "Pending",
+        // Server provenance (client-unwritable in firestore.rules): lets My Dues accept an Unpaid
+        // order for online payment and lets the webhook verify the amount.
+        trustedSource: "server",
+        priceSnapshot: { unitPrice: price.unitPrice, quantity, totalAmount: price.total, currency: "INR" },
+        ...(price.customAdditions > 0 ? { customPriceAdditions: price.customAdditions } : {}),
         orderStatus,
         paymentStatus,
-        isManual: isClubOrHigher && body.isManual === true,
+        isManual,
+        paymentHistory: [
+          {
+            at: nowIso,
+            status: paymentStatus,
+            ...(paymentMode === "cash"
+              ? { method: "cash", byUid: auth.uid, byName: actorName, note: "Cash collected at order" }
+              : paymentMode === "dues"
+                ? { method: "dues", byUid: auth.uid, byName: actorName, note: "Added to the player's dues" }
+                : { method: price.total === 0 ? "free" : "order" }),
+          },
+        ],
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
       };
-      if (typeof body.size === "string" && body.size.trim()) orderPayload.size = body.size.trim().slice(0, 40);
-      if (typeof body.spec === "string" && body.spec.trim()) orderPayload.spec = body.spec.trim().slice(0, 200);
-      if (Object.keys(sanitizedSelections).length > 0) orderPayload.customSelections = sanitizedSelections;
-      if (typeof body.jerseyName === "string" && body.jerseyName.trim()) orderPayload.jerseyName = body.jerseyName.trim().slice(0, 40);
-      if (body.jerseyNumber !== undefined && body.jerseyNumber !== null && body.jerseyNumber !== "") {
-        orderPayload.jerseyNumber = String(body.jerseyNumber).slice(0, 10);
+      if (paymentMode === "cash") {
+        Object.assign(orderPayload, {
+          paymentMethod: "cash",
+          cashCollectedByUid: auth.uid,
+          cashCollectedByName: actorName,
+          cashCollectedAt: nowIso,
+          paidAt: nowIso,
+        });
       }
+      if (Object.keys(price.selections).length > 0) orderPayload.customSelections = price.selections;
+      for (const [k, v] of Object.entries(details)) if (v) orderPayload[k] = v;
 
       tx.create(db.collection("merchOrders").doc(orderId), orderPayload);
+      // One MOQ rule: a paid order that completes the batch readies the batch's waiting orders.
+      if (paid && moqProgress(merch, [...existing, { paymentStatus: "Paid", quantity }]).reached) {
+        for (const d of existingOrdersSnap.docs) {
+          if ((d.data() || {}).orderStatus !== "Awaiting Min Order Qnty") continue;
+          tx.update(d.ref, {
+            orderStatus: "Ready to Place Order",
+            fulfilmentHistory: FieldValue.arrayUnion({ at: nowIso, from: "Awaiting Min Order Qnty", to: "Ready to Place Order", byName: "Minimum quantity reached" }),
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
+      }
       await writeServerAudit(
         db,
         {
@@ -317,29 +254,34 @@ export async function POST(req: Request) {
           requestHash,
           actorId: auth.uid,
           actorName,
-          actorType: isClubOrHigher ? "admin" : "player",
+          actorType: isManual ? "admin" : "player",
           action: "created",
           entity: "merch_order",
           entityId: orderId,
           entityLabel: `${playerName} - ${merchName}`,
           changes: [
             { field: "merchName", newValue: merchName },
+            { field: "playerId", newValue: playerId },
             { field: "quantity", newValue: String(quantity) },
-            { field: "price", newValue: `₹${authoritativePrice}` },
+            { field: "price", newValue: `₹${price.total}` },
             { field: "orderStatus", newValue: orderStatus },
             { field: "paymentStatus", newValue: paymentStatus },
+            ...(paymentMode ? [{ field: "paymentMode", newValue: paymentMode === "cash" ? "cash collected" : "added to dues" }] : []),
+            ...(isManual ? [{ field: "createdBy", newValue: actorName }] : []),
           ],
-          summary: `${actorName} created order for ${playerName}: "${merchName}" ×${quantity} (₹${authoritativePrice})`,
+          summary: isManual
+            ? `${actorName} placed an order for ${playerName}: "${merchName}" ×${quantity} (₹${price.total}) — ${paymentMode === "cash" ? `cash collected by ${actorName}` : "added to the player's dues"}.`
+            : `${actorName} placed an order: "${merchName}" ×${quantity} (₹${price.total}).`,
         },
         tx,
       );
 
-      return { deduplicated: false, id: orderId, price: authoritativePrice, paymentStatus, orderStatus };
+      return { deduplicated: false, id: orderId, price: price.total, paymentStatus, orderStatus };
     });
 
     return NextResponse.json({ ok: true, ...out });
   } catch (err: any) {
-    if (err instanceof OrderRequestError) {
+    if (err instanceof OrderRequestError || err instanceof ShopPriceError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
     if (err?.code === 6 || String(err?.message || "").includes("ALREADY_EXISTS")) {

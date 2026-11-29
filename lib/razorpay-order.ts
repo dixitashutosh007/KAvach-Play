@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { computeLateFees } from "./utils.ts";
 import { currentExpiryOf, isLateFeeExemption, isRecordedLateFee, paymentCycleOf, toPaise } from "./payment-decision.ts";
 import { resolveRenewalSubject } from "./razorpay-webhook.ts";
+import { initialFulfilmentStatus } from "./shop.ts";
 
 /**
  * B2 interim late-fee guard (§18): a late fee is offered only while nothing is recorded for
@@ -1527,7 +1528,7 @@ function optionalBoundedString(value: unknown, field: string, max: number): stri
  */
 export function buildMerchOrderPayload(
   clientPayload: any,
-  server: { merchId: string; merchName: string; price: number; customPriceAdditions?: number; playerId: string; playerRecordName?: string },
+  server: { merchId: string; merchName: string; price: number; customPriceAdditions?: number; playerId: string; playerRecordName?: string; orderStatus?: string },
 ): Record<string, any> {
   const src = clientPayload && typeof clientPayload === "object" ? clientPayload : {};
 
@@ -1555,9 +1556,12 @@ export function buildMerchOrderPayload(
   }
 
   const rawNumber = typeof src.jerseyNumber === "number" ? String(src.jerseyNumber) : src.jerseyNumber;
-  const orderStatus = (MERCH_CHECKOUT_ORDER_STATUSES as readonly string[]).includes(src.orderStatus)
-    ? src.orderStatus
-    : "Order Placed";
+  // Server-derived MOQ status wins; a client value is only a fallback within the allowlist.
+  const orderStatus = server.orderStatus && (MERCH_CHECKOUT_ORDER_STATUSES as readonly string[]).includes(server.orderStatus)
+    ? server.orderStatus
+    : (MERCH_CHECKOUT_ORDER_STATUSES as readonly string[]).includes(src.orderStatus)
+      ? src.orderStatus
+      : "Order Placed";
 
   const payload: Record<string, any> = {
     playerId: server.playerId,
@@ -1814,49 +1818,40 @@ export async function derivePayableAmount(
           if (mData.playerId !== playerId) continue; // Boundary check
           if (mData.paymentStatus !== "Unpaid" && mData.paymentStatus !== "Failed") continue;
           if (mData.orderStatus === "Cancelled") continue;
-          if (mData.quantity !== undefined && Number(mData.quantity) !== 1) continue;
           if (!mData.merchId || typeof mData.merchId !== "string") continue;
 
-          // P1-01 (Review Correction): Client-writable `isManual` NEVER establishes
-          // online payment provenance. Offline manual orders are settled offline.
-          if (mData.isManual === true) continue;
-
-          // Require strict server-only provenance (cannot be written by any client in firestore.rules)
-          const hasServerProvenance =
-            mData.trustedSource === "server" &&
-            typeof mData.intentId === "string" &&
-            mData.intentId.trim().length > 0 &&
-            Number.isFinite(Number(mData.priceSnapshot?.totalAmount)) &&
-            Number(mData.priceSnapshot?.totalAmount) > 0;
-          if (!hasServerProvenance) continue;
-
-          // Verify catalogue item exists and is active/available
-          const catSnap = await db.collection("merchandises").doc(mData.merchId).get();
-          if (!catSnap.exists) continue;
-          const catData = catSnap.data() || {};
-          if (catData.status === "Not Accepting Orders" || catData.isHidden === true) continue;
-
-          // Recompute authoritative price from catalogue and verify exact match with snapshot & order price
-          let verifiedPrice: number;
-          try {
-            const authoritativePrice = calculateAuthoritativeMerchPrice(
-              catData,
-              mData.customSelections || {},
-            );
-            const snapshotAmount = Number(mData.priceSnapshot.totalAmount);
-            const orderPrice = Number(mData.price);
-            if (
-              !Number.isFinite(authoritativePrice) ||
-              authoritativePrice <= 0 ||
-              snapshotAmount !== authoritativePrice ||
-              orderPrice !== authoritativePrice
-            ) {
-              continue;
+          // Server provenance only: `trustedSource` and `priceSnapshot` are server-written
+          // (POST /api/shop/orders, webhook) and can never be written by a client
+          // (firestore.rules merchOrderServerOnlyKeys). An admin "add to dues" order carries
+          // them too, so `isManual` no longer matters. The order's own server-stamped amount is
+          // the obligation: a later catalogue price change or a product closed to new orders
+          // never changes or hides an existing due.
+          const snapshotAmount = Number(mData.priceSnapshot?.totalAmount);
+          const orderPrice = Number(mData.price);
+          if (mData.trustedSource !== "server") continue;
+          if (!Number.isFinite(snapshotAmount) || snapshotAmount <= 0 || orderPrice !== snapshotAmount) continue;
+          // Defence in depth: the amount must also be explained either by the server-written
+          // itemised breakdown (POST /api/shop/orders) or by the current catalogue price.
+          const qty = Number.isInteger(Number(mData.quantity)) && Number(mData.quantity) > 0 ? Number(mData.quantity) : 1;
+          const b = mData.priceBreakdown;
+          const breakdownOk =
+            b && typeof b === "object" &&
+            Number(b.basePrice) + Number(b.customAdditions || 0) === Number(b.unitPrice) &&
+            Math.round(Number(b.unitPrice) * Number(b.quantity || 1)) === Number(b.totalPrice) &&
+            Number(b.totalPrice) === snapshotAmount &&
+            Number(b.quantity || 1) === qty;
+          let catalogueOk = false;
+          if (!breakdownOk) {
+            try {
+              const catSnap = await db.collection("merchandises").doc(mData.merchId).get();
+              catalogueOk = catSnap.exists &&
+                Math.round(calculateAuthoritativeMerchPrice(catSnap.data() || {}, mData.customSelections || {}) * qty) === snapshotAmount;
+            } catch {
+              catalogueOk = false;
             }
-            verifiedPrice = authoritativePrice;
-          } catch {
-            continue;
           }
+          if (!breakdownOk && !catalogueOk) continue;
+          const verifiedPrice = snapshotAmount;
 
           calculatedAmount += verifiedPrice;
           verifiedItems.push({
@@ -1987,6 +1982,13 @@ export async function derivePayableAmount(
       .where("merchId", "==", merchId)
       .get();
     const purchaseSeq = paidSnap.docs.filter((d: any) => d.data()?.paymentStatus === "Paid").length;
+    // One MOQ rule (lib/shop.ts): the new order is paid on capture, so it counts toward the batch.
+    const batchSnap = await db.collection("merchOrders").where("merchId", "==", merchId).get();
+    const orderStatus = initialFulfilmentStatus(
+      merch,
+      batchSnap.docs.map((d: any) => d.data() || {}),
+      { quantity: 1, paid: true },
+    );
 
     return {
       amount: calculatedPrice,
@@ -2004,6 +2006,7 @@ export async function derivePayableAmount(
           customPriceAdditions: calculatedAdditions,
           playerId,
           playerRecordName,
+          orderStatus,
         }),
       },
     };

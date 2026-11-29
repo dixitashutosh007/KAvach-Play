@@ -6,20 +6,21 @@
  * The single control point for the Shop (Club Menu → Club Shop):
  *  - Enable / disable the Shop for players — POST /api/admin/shop, which flips the
  *    EXISTING appConfig/default.features.shop flag (Club/Super Admin, audited).
- *  - Manage Products / Manage Orders / Activity & Reports — the existing ShopTab
- *    admin views, opened directly.
- *  - View Shop (as player) — the existing catalogue.
+ *  - Orders (the Order Management workspace) and Products — the AdminShop views
+ *    (components/shop/AdminShop.tsx), opened directly; "Order for a player" sits in the
+ *    workspace itself.
+ *  Admins shop for themselves in the Player persona, so there is no "View Shop" here.
  * Always available to Club/Super Admins, whether the Shop is enabled or not.
  * Disabling never deletes products, cancels orders or touches payments.
  */
 import { useEffect, useRef, useState } from "react";
-import { ShoppingBag, Package, ClipboardList, BarChart3, Eye, Loader2 } from "lucide-react";
+import { ShoppingBag, Package, ClipboardList, Loader2 } from "lucide-react";
 import type { useStore } from "@/hooks/useStore";
 import { authedFetch } from "@/lib/authed-fetch";
 import { isShopEnabled } from "@/lib/shop-config";
 import { useToast } from "@/components/ui/Toast";
 
-export type ShopAdminView = "store" | "products" | "orders" | "reports";
+export type ShopAdminView = "orders" | "products" | "new-order";
 
 function apiFetch(url: string, init: RequestInit) {
   const synthetic = process.env.NODE_ENV !== "production" && typeof window !== "undefined" && (window as any).__KAVACH_TEST_USER__ !== undefined;
@@ -66,11 +67,10 @@ export function ClubShopPanel({ store, active, onOpen }: { store: ReturnType<typ
     }
   };
 
+  const unpaid = orders.filter((o) => o.paymentStatus !== "Paid").length;
   const actions: { id: ShopAdminView; label: string; sub?: string; icon: typeof Package; dot?: boolean }[] = [
+    { id: "orders", label: "Orders", sub: newOrders ? `${newOrders} new` : `${openOrders} open${unpaid ? ` · ${unpaid} unpaid` : ""}`, icon: ClipboardList, dot: newOrders > 0 },
     { id: "products", label: "Products", sub: `${products}`, icon: Package },
-    { id: "orders", label: "Orders", sub: newOrders ? `${newOrders} new` : `${openOrders} open`, icon: ClipboardList, dot: newOrders > 0 },
-    { id: "reports", label: "Activity & Reports", icon: BarChart3 },
-    { id: "store", label: "View Shop", sub: "as player", icon: Eye },
   ];
 
   return (
@@ -116,7 +116,7 @@ export function ClubShopPanel({ store, active, onOpen }: { store: ReturnType<typ
         </button>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 border-t border-border">
+      <div className="grid grid-cols-2 border-t border-border">
         {actions.map(({ id, label, sub, icon: Icon, dot }) => (
           <button
             key={id}
@@ -124,7 +124,7 @@ export function ClubShopPanel({ store, active, onOpen }: { store: ReturnType<typ
             onClick={() => onOpen(id)}
             data-testid={`club-shop-action-${id}`}
             aria-pressed={active === id}
-            className={`relative min-h-[72px] flex flex-col items-center justify-center gap-1 px-2 py-2 border-border [&:not(:last-child)]:border-r max-sm:[&:nth-child(2)]:border-r-0 max-sm:[&:nth-child(-n+2)]:border-b cursor-pointer transition ${active === id ? "bg-brand-surface/60" : "hover:bg-surface-hover"}`}
+            className={`relative min-h-[72px] flex flex-col items-center justify-center gap-1 px-2 py-2 border-border [&:not(:last-child)]:border-r cursor-pointer transition ${active === id ? "bg-brand-surface/60" : "hover:bg-surface-hover"}`}
           >
             <span className="relative">
               <Icon className="w-5 h-5 text-text-primary" aria-hidden="true" />

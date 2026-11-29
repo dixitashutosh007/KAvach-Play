@@ -156,7 +156,7 @@ describe(
       );
     });
 
-    it("Workstream B: Club Admin can create offline manual merchOrders, but CANNOT forge server provenance fields", async () => {
+    it("Workstream B / Shop redesign: no client (Club Admin included) creates, changes or deletes orders; the server routes do", async () => {
       const order = {
         id: "manual_1",
         playerId: "p1",
@@ -169,13 +169,26 @@ describe(
         isManual: true,
         createdAt: ts(),
       };
-      await rut.assertSucceeds(club().doc("merchOrders/manual_1").set(order));
+      await rut.assertFails(club().doc("merchOrders/manual_1").set(order));
+      await rut.assertFails(sup().doc("merchOrders/manual_s").set({ ...order, id: "manual_s" }));
       await rut.assertFails(club().doc("merchOrders/forge_1").set({ ...order, id: "forge_1", trustedSource: "server" }));
-      await rut.assertFails(club().doc("merchOrders/forge_2").set({ ...order, id: "forge_2", intentId: "intent_x" }));
-      await rut.assertFails(club().doc("merchOrders/forge_3").set({ ...order, id: "forge_3", priceSnapshot: { totalAmount: 1 } }));
-      await rut.assertFails(club().doc("merchOrders/manual_1").update({ trustedSource: "server" }));
-      await rut.assertFails(club().doc("merchOrders/manual_1").update({ intentId: "intent_x" }));
       await rut.assertFails(fin().doc("merchOrders/manual_2").set({ ...order, id: "manual_2" }));
+      // Payment / fulfilment / price / provenance changes go through POST /api/admin/shop/orders only.
+      await rut.assertFails(club().doc("merchOrders/ord_p1").update({ paymentStatus: "Paid" }));
+      await rut.assertFails(club().doc("merchOrders/ord_p1").update({ orderStatus: "Fulfilled" }));
+      await rut.assertFails(club().doc("merchOrders/ord_p1").update({ price: 1 }));
+      await rut.assertFails(club().doc("merchOrders/ord_p1").update({ trustedSource: "server" }));
+      await rut.assertFails(sup().doc("merchOrders/ord_p1").update({ paymentStatus: "Paid" }));
+      await rut.assertFails(club().doc("merchOrders/ord_p1").delete());
+      await rut.assertFails(sup().doc("merchOrders/ord_p1").delete());
+      // Players: still no payment / fulfilment / provenance fields, no create, no delete.
+      await rut.assertFails(p1().doc("merchOrders/ord_p1").update({ paymentStatus: "Paid" }));
+      await rut.assertFails(p1().doc("merchOrders/ord_p1").update({ cashCollectedByName: "Me" }));
+      await rut.assertFails(p1().doc("merchOrders/ord_p1").update({ paymentHistory: [] }));
+      await rut.assertFails(p1().doc("merchOrders/ord_p1").delete());
+      // Every admin still reads orders (Finance / Payment History); players read their own only.
+      await rut.assertSucceeds(fin().doc("merchOrders/ord_p1").get());
+      await rut.assertSucceeds(p1().doc("merchOrders/ord_p1").get());
     });
 
     it("Workstream B: Player cannot modify price, customSelections, customPriceAdditions, priceSnapshot, or provenance after order creation", async () => {

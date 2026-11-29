@@ -19,6 +19,7 @@ import {
 import { planWebhookDeadLetter } from "./webhook-dead-letter.ts";
 import { writeServerAudit } from "./server-audit.ts";
 import { getClubCalendarDate } from "./utils.ts";
+import { moqProgress } from "./shop.ts";
 
 export interface WebhookEventDetails {
   event: string;
@@ -575,8 +576,17 @@ async function gatherObligations(
           });
           assessments.push(a);
           plan.appliedTo.push({ key: a.key, path, amountPaise: item.paise });
+          await planMoqPromotion(db, tx, plan, order?.merchId, { id: item.merchId, quantity: Number(order?.quantity) || 1 }, now);
+          const reachedNow = Boolean((plan as any).__moqReached?.[order?.merchId]);
           plan.writes.push(() =>
-            tx.update(ref, { paymentStatus: "Paid", razorpayPaymentId: details.paymentId, gatewayPaymentId: details.paymentId, updatedAt: now }),
+            tx.update(ref, {
+              ...(reachedNow && order?.orderStatus === "Awaiting Min Order Qnty" ? { orderStatus: "Ready to Place Order" } : {}),
+              paymentStatus: "Paid", paymentMethod: "razorpay", razorpayPaymentId: details.paymentId, gatewayPaymentId: details.paymentId,
+              paidAt: now.toISOString(),
+              // Shop order payment history (lib/shop.ts): the settling online payment.
+              paymentHistory: [...(Array.isArray(order?.paymentHistory) ? order.paymentHistory : []), { at: now.toISOString(), status: "Paid", method: "razorpay", reference: details.paymentId, intentId }],
+              updatedAt: now,
+            }),
           );
         } else if (item.t === "late") {
           const lfPlayer = intentPlayer || "";
@@ -727,9 +737,13 @@ async function gatherObligations(
         plan.appliedTo.push({ key: a.key, path: a.path, amountPaise: a.amountPaise });
         const pid = intent.orderPayload?.playerId;
         plan.playerId = typeof pid === "string" ? pid : null;
+        const shopMerchId = intent.orderPayload?.merchId;
+        await planMoqPromotion(db, tx, plan, shopMerchId, { id: ref.id, quantity: 1 }, now);
+        const reachedNow = Boolean((plan as any).__moqReached?.[shopMerchId]);
         plan.writes.push(() =>
           tx.create(ref, {
             ...pickStoredMerchOrderFields(intent.orderPayload, intent.amount),
+            ...(reachedNow ? { orderStatus: "Ready to Place Order" } : {}),
             id: ref.id,
             intentId,
             paymentStatus: "Paid",
@@ -751,6 +765,55 @@ async function gatherObligations(
     throw err; // retryable / infrastructure → abort the transaction, nothing written
   }
   return { assessments, holdReason: null, plan };
+}
+
+/**
+ * Shop MOQ (lib/shop.ts, one rule): when a payment completes a product's vendor batch, the
+ * batch's "Awaiting Min Order Qnty" orders become "Ready to Place Order" in the SAME
+ * transaction, so players see the right status without any client writing other players'
+ * orders. Reads happen during planning (before writes, as Firestore requires); a read failure
+ * only skips this cosmetic promotion and never blocks the payment.
+ */
+async function planMoqPromotion(
+  db: any,
+  tx: any,
+  plan: { writes: Array<() => void> },
+  merchId: unknown,
+  newlyPaid: { id: string; quantity: number },
+  now: Date,
+): Promise<void> {
+  if (typeof merchId !== "string" || !merchId) return;
+  const seen: Set<string> = ((plan as any).__moqSeen ||= new Set<string>());
+  if (seen.has(merchId)) return;
+  seen.add(merchId);
+  try {
+    const [merchSnap, ordersSnap] = await Promise.all([
+      tx.get(db.collection("merchandises").doc(merchId)),
+      tx.get(db.collection("merchOrders").where("merchId", "==", merchId)),
+    ]);
+    if (!merchSnap?.exists) return;
+    const docs: any[] = ordersSnap?.docs || [];
+    const orders = docs.map((d: any) => {
+      const o = d.data() || {};
+      return d.id === newlyPaid.id ? { ...o, paymentStatus: "Paid" } : o;
+    });
+    if (!docs.some((d: any) => d.id === newlyPaid.id)) orders.push({ merchId, paymentStatus: "Paid", quantity: newlyPaid.quantity });
+    if (!moqProgress(merchSnap.data() || {}, orders).reached) return;
+    for (const d of docs) {
+      if (d.id === newlyPaid.id) continue;
+      if ((d.data() || {}).orderStatus !== "Awaiting Min Order Qnty") continue;
+      plan.writes.push(() =>
+        tx.update(d.ref, {
+          orderStatus: "Ready to Place Order",
+          fulfilmentHistory: [...(Array.isArray(d.data()?.fulfilmentHistory) ? d.data().fulfilmentHistory : []), { at: now.toISOString(), from: "Awaiting Min Order Qnty", to: "Ready to Place Order", byName: "Minimum quantity reached" }],
+          updatedAt: now,
+        }),
+      );
+    }
+    (plan as any).__moqReached = { ...((plan as any).__moqReached || {}), [merchId]: true };
+  } catch {
+    /* cosmetic only — never fail a payment over it */
+  }
 }
 
 /**

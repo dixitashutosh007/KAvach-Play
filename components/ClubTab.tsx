@@ -109,7 +109,7 @@ export function ClubTab({
 
   const show = (key: ClubSection) => !denied && subTab === key && sections.includes(key);
   const shopViewFromAction = (a: string | null): ShopAdminView | null =>
-    a === "products" || a === "orders" || a === "reports" || a === "store" ? a : null;
+    a === "products" || a === "orders" || a === "new-order" ? a : a === "reports" || a === "store" ? "orders" : null;
   const [shopView, setShopView] = useState<ShopAdminView | null>(shopViewFromAction(initial.subAction));
   const [shopOpenCount, setShopOpenCount] = useState(0);
   const [showActivityLog, setShowActivityLog] = useState(false);
@@ -252,7 +252,7 @@ export function ClubTab({
               setShopOpenCount((n) => n + 1);
             }}
           />
-          <ShopTab key={`${shopView || "store"}-${shopOpenCount}`} store={store} persona="admin" isAdmin={isClubAdmin} initialView={shopView || undefined} />
+          <ShopTab key={`${shopView || "orders"}-${shopOpenCount}`} store={store} persona="admin" isAdmin={isClubAdmin} initialView={shopView || undefined} />
         </div>
       )}
     </div>

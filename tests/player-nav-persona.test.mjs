@@ -169,7 +169,7 @@ describe("Persona isolation — app shell wiring (app/page.tsx)", () => {
     assert.match(playerBranch, /<HomeTab[\s\S]*?isAdmin=\{false\}/);
     assert.match(playerBranch, /<MatchesTab[\s\S]*?persona="player"[\s\S]*?isMatchAdmin=\{false\}[\s\S]*?isSuperAdmin=\{false\}/);
     assert.match(playerBranch, /<FinanceTab[\s\S]*?isFinanceAdmin=\{false\}/);
-    assert.match(playerBranch, /<ShopTab store=\{store\} persona="player" isAdmin=\{false\} \/>/);
+    assert.match(playerBranch, /<ShopTab store=\{store\} persona="player" isAdmin=\{false\}( onOpenDues=\{\(\) => setActiveTab\("finance"\)\})? \/>/);
     assert.match(playerBranch, /<BadgesTab[\s\S]*?isClubAdmin=\{false\}/);
   });
   it("the player render branch never renders admin hubs", () => {

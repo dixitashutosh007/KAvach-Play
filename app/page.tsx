@@ -1433,7 +1433,7 @@ export default function Home() {
                   )}
                   {activeTab === "studio" && <StudioTab store={store} />}
                   {activeTab === "shop" && (
-                    <ShopTab store={store} persona="player" isAdmin={false} />
+                    <ShopTab store={store} persona="player" isAdmin={false} onOpenDues={() => setActiveTab("finance")} />
                   )}
                   {activeTab === "opinion" && (
                     <OpinionTab store={store} persona="player" />

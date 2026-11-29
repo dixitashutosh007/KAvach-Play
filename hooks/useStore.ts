@@ -3082,7 +3082,13 @@ export function useStore(user: User | null, readOnly: boolean = false) {
   };
 
   const addMerchOrder = async (
-    order: Omit<MerchOrder, "id" | "createdAt" | "updatedAt">,
+    order: Partial<Omit<MerchOrder, "id" | "createdAt" | "updatedAt">> & {
+      merchId: string;
+      playerId: string;
+      quantity?: number;
+      /** Admin manual orders only (POST /api/shop/orders): how the player pays. */
+      paymentMode?: "cash" | "dues";
+    },
   ) => {
     try {
       const res = await authedFetch("/api/shop/orders", {
@@ -3104,28 +3110,24 @@ export function useStore(user: User | null, readOnly: boolean = false) {
     }
   };
 
-  const updateMerchOrder = async (id: string, order: Partial<MerchOrder>) => {
-    const oldOrder = merchOrders.find(o => o.id === id);
-    const docRef = doc(db, "merchOrders", id);
-    try {
-      await updateDoc(
-        docRef,
-        cleanPayload({ ...order, updatedAt: serverTimestamp() }),
-      );
-      logAudit({ ...getActor(), action: "updated", entity: "merch_order", entityId: id, entityLabel: `${oldOrder?.playerName || ""} - ${oldOrder?.merchName || id}`, changes: diffChanges(oldOrder, order), summary: `Updated order for "${oldOrder?.merchName || id}" by ${oldOrder?.playerName || ""}` });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `merchOrders/${id}`);
-    }
-  };
-
-  const deleteMerchOrder = async (id: string) => {
-    const oldOrder = merchOrders.find(o => o.id === id);
-    try {
-      await deleteDoc(doc(db, "merchOrders", id));
-      logAudit({ ...getActor(), action: "deleted", entity: "merch_order", entityId: id, entityLabel: `${oldOrder?.playerName || ""} - ${oldOrder?.merchName || id}`, changes: [], summary: `Deleted order for "${oldOrder?.merchName || id}" by ${oldOrder?.playerName || ""}` });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `merchOrders/${id}`);
-    }
+  /**
+   * Shop order management (Club / Super Admin): every payment, fulfilment, edit and deletion
+   * goes through the server-audited POST /api/admin/shop/orders. The Firestore rules no longer
+   * accept these changes from a client. Throws with the server's message on failure.
+   */
+  const shopOrderAction = async (
+    action: "fulfilment" | "markCashPaid" | "markUnpaid" | "editDetails" | "delete",
+    orderId: string,
+    extra: Record<string, unknown> = {},
+  ) => {
+    const res = await authedFetch("/api/admin/shop/orders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...extra, action, orderId }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json?.error || `Could not update the order (${res.status}).`);
+    return json as { ok: true; changed?: boolean };
   };
 
   const addLead = async (
@@ -3354,8 +3356,7 @@ export function useStore(user: User | null, readOnly: boolean = false) {
     deleteMerchandise,
     merchOrders,
     addMerchOrder,
-    updateMerchOrder,
-    deleteMerchOrder,
+    shopOrderAction,
     polls,
     pollResponses,
     badges,

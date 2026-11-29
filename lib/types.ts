@@ -638,6 +638,17 @@ export type MerchOrder = {
   paymentStatus: "Paid" | "Unpaid" | "Failed";
   orderStatus: "Order Placed" | "Awaiting Min Order Qnty" | "Ready to Place Order" | "Order Received" | "Fulfilled";
   isManual?: boolean;
+  /** 1–20; absent on older orders (= 1). */
+  quantity?: number;
+  /** "admin" for an order an admin placed on a player's behalf (server-written). */
+  orderSource?: "player" | "admin";
+  createdByUid?: string;
+  createdByName?: string;
+  /** "cash" | "razorpay" | … (server-written). */
+  paymentMethod?: string;
+  cashCollectedByUid?: string;
+  cashCollectedByName?: string;
+  cashCollectedAt?: string;
   createdAt?: any;
   updatedAt?: any;
 };

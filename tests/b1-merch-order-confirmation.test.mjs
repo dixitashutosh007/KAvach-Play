@@ -214,8 +214,8 @@ describe("B1: webhook merchandise field allowlist (pickStoredMerchOrderFields)",
   });
 });
 
-describe("B1: ShopTab checkout lifecycle (STATIC source checks)", () => {
-  const src = fs.readFileSync(path.resolve(__dirname, "../components/ShopTab.tsx"), "utf8");
+describe("B1: Player Shop checkout lifecycle (STATIC source checks, components/shop/PlayerShop.tsx)", () => {
+  const src = fs.readFileSync(path.resolve(__dirname, "../components/shop/PlayerShop.tsx"), "utf8");
 
   function block(startMarker, endMarker) {
     const i = src.indexOf(startMarker);
@@ -226,42 +226,42 @@ describe("B1: ShopTab checkout lifecycle (STATIC source checks)", () => {
   }
 
   it("the Razorpay success handler creates no order and writes nothing", () => {
-    const handler = block("handler: function", "prefill:");
-    assert.match(handler, /confirmOnlineOrder\(/);
-    for (const forbidden of ["finalizeOrderPlacement", "addMerchOrder", "setDoc", "updateDoc", "updateMerchOrder"]) {
+    const handler = block("handler: () =>", "modal:");
+    assert.match(handler, /confirm\(intentId\)/);
+    for (const forbidden of ["addMerchOrder", "setDoc", "updateDoc", "shopOrderAction"]) {
       assert.equal(handler.includes(forbidden), false, `handler must not call ${forbidden}`);
     }
   });
 
-  it("confirmOnlineOrder only waits for the server order (no browser order write)", () => {
-    const fn = block("const confirmOnlineOrder", "const closeOrderDialog");
-    assert.match(fn, /waitForServerOrder\(readServerMerchOrder/);
-    for (const forbidden of ["finalizeOrderPlacement", "addMerchOrder", "setDoc"]) {
+  it("confirm only waits for the server order (no browser order write)", () => {
+    const fn = block("const confirm = async", "return (");
+    assert.match(fn, /waitForServerOrder\(read, intentId/);
+    for (const forbidden of ["addMerchOrder", "setDoc", "updateDoc", "shopOrderAction"]) {
       assert.equal(fn.includes(forbidden), false, forbidden);
     }
     assert.equal(/toast\([^)]*failed/i.test(fn), false, "never reports a paid checkout as failed");
   });
 
   it("the server order is read as a single document, never via a collection query", () => {
-    const fn = block("const readServerMerchOrder", "const confirmOnlineOrder");
-    assert.match(fn, /getDoc\(doc\(db, "merchOrders", orderId\)\)/);
+    const fn = block("const read = async", "const result");
+    assert.match(fn, /getDoc\(doc\(db, "merchOrders", id\)\)/);
     assert.equal(/onSnapshot|collection\(|query\(/.test(fn), false);
   });
 
-  it("polling is cancelled on unmount and when the dialog is closed", () => {
-    assert.match(src, /useEffect\(\(\) => \(\) => confirmAbortRef\.current\?\.abort\(\), \[\]\)/);
-    const close = block("const closeOrderDialog", "};");
-    assert.match(close, /confirmAbortRef\.current\?\.abort\(\)/);
+  it("polling is cancelled on unmount and when the sheet is closed", () => {
+    assert.match(src, /useEffect\(\(\) => \(\) => abortRef\.current\?\.abort\(\), \[\]\)/);
+    const close = block("const close = () =>", "};");
+    assert.match(close, /abortRef\.current\?\.abort\(\)/);
   });
 
-  it("the ₹0 path still creates its order through finalizeOrderPlacement", () => {
-    assert.match(src, /} else \{\s*await finalizeOrderPlacement\(finalPrice, customPriceAdditions, true\);/);
-    const fin = block("const finalizeOrderPlacement", "const ONLINE_ORDER_PENDING_MESSAGE");
-    assert.match(fin, /await store\.addMerchOrder\(orderPayload\)/);
+  it("only the ₹0 path creates its order from the browser (through the server route)", () => {
+    const order = block("const order = async", "const confirm = async");
+    assert.match(order, /if \(price\.total === 0\) \{\s*await store\.addMerchOrder\(/);
+    assert.equal((order.match(/addMerchOrder/g) || []).length, 1);
   });
 
-  it("manual / offline admin orders are unchanged (still created by handleAddManualOrder)", () => {
-    const manual = block("const handleAddManualOrder", "const handleUpdateOrderStatus");
-    assert.match(manual, /await store\.addMerchOrder\(orderPayload\)/);
+  it("admin manual orders are created by the server route with an explicit payment mode", () => {
+    const admin = fs.readFileSync(path.resolve(__dirname, "../components/shop/AdminShop.tsx"), "utf8");
+    assert.match(admin, /await store\.addMerchOrder\(\{[\s\S]*?isManual: true,\s*paymentMode,/);
   });
 });

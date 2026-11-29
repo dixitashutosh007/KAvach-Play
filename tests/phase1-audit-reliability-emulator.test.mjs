@@ -104,11 +104,16 @@ describe("Phase 1 Round 3: Final Security, Authz Matrix, Idempotency Isolation &
     });
   });
 
-  it("Round 3 (1): /api/shop/orders forces paymentStatus='Unpaid' for Player, Club Admin, Finance Admin, and Super Admin even when Paid is spoofed", async () => {
+  it("Round 3 (1): /api/shop/orders forces paymentStatus='Unpaid' for Player, Club Admin and Super Admin even when Paid is spoofed; Finance Admin cannot place Shop orders for players (Shop redesign)", async () => {
+    // Paid is only ever set by an explicit, server-recorded cash collection (paymentMode "cash",
+    // Club / Super Admin) or the Razorpay webhook — never from a client paymentStatus.
+    const fin = await shopOrdersPOST(
+      jsonReq("http://localhost/api/shop/orders", { merchId: "m_jersey", playerId: "p_1", quantity: 1, customSelections: { Sleeve: "Half" }, isManual: true, paymentStatus: "Paid", idempotencyKey: `k_spoof_fin_${Date.now()}` }, "u_fin_1", "financeAdmin"),
+    );
+    assert.equal(fin.status, 403, "Finance Admin is read-only for the Shop");
     const callers = [
       { uid: "u_player_1", roles: "player", label: "Player" },
       { uid: "u_club_1", roles: "clubAdmin", label: "Club Admin" },
-      { uid: "u_fin_1", roles: "financeAdmin", label: "Finance Admin" },
       { uid: "u_super_1", roles: "superAdmin", label: "Super Admin" },
     ];
     for (const c of callers) {

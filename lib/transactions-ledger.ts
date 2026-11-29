@@ -181,7 +181,13 @@ export function buildTransactionsLedger({
       name: o.playerName,
       product: `Shop: ${o.merchName}`,
       amount: Math.max(0, Math.round(Number(o.price) || 0)),
-      channel: o.isManual ? "cash" : "razorpay",
+      // The recorded payment method wins (an admin "add to dues" order can be paid online);
+      // older orders without one keep the previous rule.
+      channel: o.paymentMethod === "razorpay" || (o as MerchOrder & { razorpayPaymentId?: string }).razorpayPaymentId
+        ? "razorpay"
+        : o.paymentMethod === "cash" || o.isManual
+          ? "cash"
+          : "razorpay",
       isCash: true,
     });
   }

@@ -186,6 +186,6 @@ describe("QA remediation for b585f3c", () => {
     const route = src("app/api/razorpay/order/route.ts");
     assert.equal((route.match(/keyId: finalKeyId,/g) || []).length, 6);
     for (const f of ["components/MatchesTab.tsx", "components/FinanceTab.tsx", "components/StudioTab.tsx"]) assert.match(src(f), /key: data\.keyId \|\| rzpId,/, f);
-    assert.match(src("components/ShopTab.tsx"), /key: orderData\.keyId \|\| keyId,/);
+    assert.match(src("components/shop/PlayerShop.tsx"), /const key = data\.keyId \|\| store\.appConfig\?\.razorpayKeyId/);
   });
 });

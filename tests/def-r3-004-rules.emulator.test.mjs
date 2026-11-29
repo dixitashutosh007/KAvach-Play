@@ -201,11 +201,11 @@ describe("DEF-R3-004: Firestore Security Rules — Positive & Negative Tests", {
 
   // ── 2. /merchOrders/{orderId} ──────────────────────────────────────────────
   describe("/merchOrders/{orderId}", () => {
-    it("allows owner to update non-protected fields (e.g. size) and Club Admin to update protected fields", async () => {
+    it("allows owner to update non-protected fields (e.g. size); no client — Club Admin included — writes payment or fulfilment (server route only)", async () => {
       const p1 = as("uid_p1");
       const club = as("uid_club");
       await assertSucceeds(p1.collection("merchOrders").doc("ord_1").update({ size: "L" }));
-      await assertSucceeds(
+      await assertFails(
         club.collection("merchOrders").doc("ord_1").update({
           orderStatus: "Delivered",
           paymentStatus: "Paid",
