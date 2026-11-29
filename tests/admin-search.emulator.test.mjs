@@ -126,6 +126,13 @@ describe("GET /api/admin/search (Firebase Auth + Firestore Emulator)", { skip: !
           feeOverride: 750,
           razorpayPaymentId: `rzp_emu_${i}`,
         }),
+        // Availability placeholder (one per player per match in production): not a fee record,
+        // so it must never appear in, or count towards, Finance & Dues results.
+        db.collection("matches").doc(mid).collection("payments").doc(`ph-${i}`).set({
+          playerId: `emu-p-${(i % 5) + 1}`,
+          status: "Not Playing",
+          availability: "Pending",
+        }),
         db.collection("players").doc(pid).collection("otherFees").doc(`fee-${i}`).set({
           playerId: pid,
           title: `EmuStar Kit Fee ${i}`,
@@ -189,7 +196,7 @@ describe("GET /api/admin/search (Firebase Auth + Firestore Emulator)", { skip: !
     assert.equal(byCat.get("matches").items.length, 2);
     assert.equal(byCat.get("matches").totalMatched, 5);
     assert.equal(byCat.get("announcements").totalMatched, 3);
-    // finance: 5 matchPayments + 5 otherFees = 10
+    // finance: 5 matchPayments + 5 otherFees = 10 ("Not Playing" placeholders excluded)
     assert.equal(byCat.get("finance").totalMatched, 10);
     // studio: 5 studio members + 3 subscriptionHistory = 8
     assert.equal(byCat.get("studio").totalMatched, 8);
@@ -247,6 +254,9 @@ describe("GET /api/admin/search (Firebase Auth + Firestore Emulator)", { skip: !
     assert.equal(cats.includes("matches"), true);
     assert.equal(cats.includes("players"), true);
     assert.equal(cats.includes("announcements"), false);
+    const financeItems = body.groups.find((g) => g.category === "finance").items;
+    assert.ok(financeItems.length > 0);
+    assert.ok(financeItems.every((it) => !(it.badges || []).includes("Not Playing")), "placeholders are not finance results");
 
     // Ensure Finance Admin cannot search by player PII
     const piiRes = await adminSearchGET(

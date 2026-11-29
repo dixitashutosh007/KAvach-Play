@@ -6,7 +6,7 @@ import {
   type AdminSearchDataset,
   type AdminSearchRoleContext,
 } from "../../../../lib/admin-search.ts";
-import { fetchAllProjected, getOrLoadRoleScopedDataset } from "../../../../lib/admin-search-server.ts";
+import { fetchAllProjected, fetchSearchablePayments, getOrLoadRoleScopedDataset } from "../../../../lib/admin-search-server.ts";
 import { checkSharedRateLimit } from "../../../../lib/rate-limit-server.ts";
 
 const FINANCE_PLAYER_SELECT = [
@@ -233,19 +233,16 @@ export async function GET(req: Request) {
   try {
     const startedAt = Date.now();
     const db = getServerFirestore();
-    const rate = await checkSharedRateLimit(db, "admin_search", guard.uid, {
+    // The rate-limit transaction and the (usually cached) dataset load are independent, so they
+    // run concurrently; a denied request still gets 429 and never sees results.
+    const ratePromise = checkSharedRateLimit(db, "admin_search", guard.uid, {
       windowMs: 60_000,
       maxRequests: 30,
     });
-    if (!rate.allowed) {
-      return NextResponse.json(
-        { error: "Too many search requests. Please try again shortly." },
-        { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } },
-      );
-    }
+
 
     const bypassCache = process.env.NODE_ENV === "test";
-    const { dataset, cacheHit } = await getOrLoadRoleScopedDataset(
+    const datasetPromise = getOrLoadRoleScopedDataset(
       roles,
       async () => {
         const nextDataset: AdminSearchDataset = {};
@@ -354,10 +351,7 @@ export async function GET(req: Request) {
         if (canSeeFinance) {
           if (permitted.has("finance")) {
             tasks.push(
-              fetchAllProjected(
-                db.collectionGroup("payments").select(...FINANCE_PAYMENT_SELECT),
-                { extra: (doc) => ({ matchId: doc.ref.parent.parent?.id || "" }) },
-              ).then((rows) => {
+              fetchSearchablePayments(db, FINANCE_PAYMENT_SELECT).then((rows) => {
                 nextDataset.matchPayments = rows;
               }),
             );
@@ -393,6 +387,17 @@ export async function GET(req: Request) {
       },
       bypassCache,
     );
+    // Don't leave a load rejection unhandled if the rate limit denies first.
+    datasetPromise.catch(() => {});
+
+    const rate = await ratePromise;
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many search requests. Please try again shortly." },
+        { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } },
+      );
+    }
+    const { dataset, cacheHit } = await datasetPromise;
 
     const results = executeAdminSearch(dataset, rawQuery, roles, perCategoryLimit);
     return NextResponse.json({

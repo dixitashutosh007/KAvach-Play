@@ -1,7 +1,9 @@
 import { FieldPath } from "firebase-admin/firestore";
 import type { AdminSearchDataset, AdminSearchRoleContext } from "./admin-search.ts";
 
-const PRODUCTION_PAGE_SIZE = 500;
+// Projected (select) scans return a few small fields per document, so large pages are cheap and
+// cut sequential round trips (each page waits for the previous cursor).
+const PRODUCTION_PAGE_SIZE = 2000;
 const CACHE_TTL_MS = 30_000;
 
 let testingPageSizeOverride: number | null = null;
@@ -140,4 +142,45 @@ export async function fetchAllProjected(
   }
 
   return results;
+}
+
+/**
+ * Match-payment rows that are real fee records. Every match holds one payment row per eligible
+ * player; most are "Not Playing" availability placeholders (no fee, no money). Scanning those
+ * made Super / Finance Admin search read players × matches documents per cache miss (the 5–10 s
+ * latency). Only these statuses are searched as Finance & Dues results.
+ * Index: collection-group single-field index on payments.status (firestore.indexes.json).
+ */
+export const SEARCHABLE_PAYMENT_STATUSES = ["Paid", "Unpaid", "Waived", "Failed"] as const;
+
+let paymentIndexFallbackLogged = false;
+
+/**
+ * Real fee rows only (see SEARCHABLE_PAYMENT_STATUSES). If the collection-group index on
+ * payments.status is not deployed yet (FAILED_PRECONDITION), falls back to the previous full
+ * scan filtered in memory, so search keeps working (slowly) instead of failing.
+ */
+export async function fetchSearchablePayments(
+  db: FirebaseFirestore.Firestore,
+  fields: readonly string[],
+) {
+  const extra = (doc: FirebaseFirestore.QueryDocumentSnapshot) => ({ matchId: doc.ref.parent.parent?.id || "" });
+  try {
+    return await fetchAllProjected(
+      db.collectionGroup("payments")
+        .where("status", "in", [...SEARCHABLE_PAYMENT_STATUSES])
+        .select(...fields),
+      { extra },
+    );
+  } catch (err) {
+    const code = (err as { code?: unknown })?.code;
+    if (code !== 9 && code !== "failed-precondition") throw err;
+    if (!paymentIndexFallbackLogged) {
+      paymentIndexFallbackLogged = true;
+      console.warn("[admin-search] payments.status collection-group index missing; using slow full scan. Deploy firestore.indexes.json.");
+    }
+    const rows = await fetchAllProjected(db.collectionGroup("payments").select(...fields), { extra });
+    const allowed = new Set<string>(SEARCHABLE_PAYMENT_STATUSES);
+    return rows.filter((r) => allowed.has(String(r.status ?? "")));
+  }
 }
