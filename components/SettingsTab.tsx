@@ -130,14 +130,11 @@ export function SettingsTab({
   const [isMatchConfigOpen, setIsMatchConfigOpen] = useState(false);
 
   // Email template structures
-  // Templates editable here are the ones a sender actually reads: due_reminder
-  // (lib/reminder-server.ts, same default) and payment_success (FinanceTab receipts).
-  // A stored legacy "welcome" template is kept in appConfig untouched; nothing sends it.
+  // The only email template a sender reads from here is payment_success (FinanceTab receipts).
+  // Email payment reminders were retired (owner decision 2026-11-29: reminders go by WhatsApp),
+  // so their template is no longer editable. Any other stored templates (the old reminder one,
+  // legacy "welcome") are kept in appConfig untouched: the spread below carries them through a save.
   const defaultTemplates = {
-    due_reminder: {
-      subject: "Payment Reminder: ₹{{amount}} Pending — {{clubName}}",
-      body: "Hi {{playerName}},\n\nYou have pending club dues of ₹{{amount}} ({{duesText}}).\nPlease pay here: {{link}}\n\nThanks,\n{{clubName}}",
-    },
     payment_success: {
       subject: "Receipt: Payment of {{amount}} Received",
       body: "Hi {{playerName}},\n\nWe have received your payment of {{amount}} for: {{duesText}}.\n\nThank you for your timely payment!\n\nBest regards,\n{{clubName}} Admin Team",
@@ -148,9 +145,7 @@ export function SettingsTab({
     { ...defaultTemplates, ...(store.appConfig?.emailTemplates || {}) } as any,
   );
 
-  const [activeTemplateKey, setActiveTemplateKey] = useState<"due_reminder" | "payment_success">(
-    "due_reminder",
-  );
+  const activeTemplateKey = "payment_success" as const;
 
   const [testTo, setTestTo] = useState("");
   const [testPlayerName, setTestPlayerName] = useState("Alex Smith");
@@ -884,26 +879,9 @@ export function SettingsTab({
                 ✉️ Automated Email Templates Editor
               </h4>
 
-              {/* Template Selectors */}
-              <div className="flex flex-wrap gap-1.5 bg-surface-hover p-1 rounded-lg">
-                {[
-                  { key: "due_reminder", label: "Due Reminder" },
-                  { key: "payment_success", label: "Receipt Confirm" },
-                ].map((t) => (
-                  <button
-                    key={t.key}
-                    type="button"
-                    onClick={() => setActiveTemplateKey(t.key as any)}
-                    className={`flex-1 min-w-[100px] py-1.5 px-2 text-[10px] font-bold uppercase tracking-wider rounded-md transition-all ${
-                      activeTemplateKey === t.key
-                        ? "bg-surface-hover text-text-primary border border-border"
-                        : "text-text-muted hover:text-text-secondary"
-                    }`}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
+              <p data-testid="email-template-name" className="text-[10px] font-bold uppercase tracking-wider text-text-secondary">
+                Receipt Confirm <span className="font-normal normal-case tracking-normal text-text-muted">(sent after a payment). Payment reminders go by WhatsApp.</span>
+              </p>
 
               {/* Template Editor Form */}
               <div className="space-y-3 pt-1">

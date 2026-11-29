@@ -89,11 +89,11 @@ describe("Settings audit", () => {
     for (const id of ["cal-sync", "cal-check", "cal-reset", "cal-view", "cal-export"]) assert.ok(tb.includes(`data-testid="${id}"`), id);
     assert.match(src("app/api/calendar/sync/route.ts"), /action: "resync"/);
   });
-  it("email template editor offers the templates senders actually read", () => {
-    assert.match(s, /\{ key: "due_reminder", label: "Due Reminder" \}/);
-    assert.match(s, /\{ key: "payment_success", label: "Receipt Confirm" \}/);
+  it("email template editor offers only the template a sender reads (receipts); Due Reminder retired 2026-11-29", () => {
+    assert.doesNotMatch(s, /Due Reminder|due_reminder/);
+    assert.match(s, /const activeTemplateKey = "payment_success" as const;/);
+    assert.match(s, /Receipt Confirm/);
     assert.doesNotMatch(s, /Join verification/);
-    assert.match(src("lib/reminder-server.ts"), /emailTemplates\?\.due_reminder/);
     assert.match(s, /\{ \.\.\.defaultTemplates, \.\.\.\(store\.appConfig\?\.emailTemplates \|\| \{\}\) \}/);
   });
   it("Studio member-card flag is relocated into App Features (same appConfig field)", () => {
