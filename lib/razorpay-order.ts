@@ -1,7 +1,7 @@
 import { assertShopOpen } from "./shop-config.ts";
 import crypto from "crypto";
 import { computeLateFees } from "./utils.ts";
-import { currentExpiryOf, isLateFeeExemption, isRecordedLateFee, toPaise } from "./payment-decision.ts";
+import { currentExpiryOf, isLateFeeExemption, isRecordedLateFee, paymentCycleOf, toPaise } from "./payment-decision.ts";
 import { resolveRenewalSubject } from "./razorpay-webhook.ts";
 
 /**
@@ -36,7 +36,11 @@ export function generateReservationKey(intentData: any, playerId: string): strin
     if (!matchId || !paymentId) {
       throw new Error("matchId and paymentId are required for match reservation key.");
     }
-    const canonical = `match:${matchId}:${paymentId}:${playerId}`;
+    // A paid reservation is never reacquired, so after a recorded refund the same row needs a
+    // new key. `paymentCycle` (reversal count) is set only by derivePayableAmount from server
+    // state; 0/absent keeps the legacy key.
+    const cycle = Number.isInteger(intentData.paymentCycle) && intentData.paymentCycle > 0 ? `:c${intentData.paymentCycle}` : "";
+    const canonical = `match:${matchId}:${paymentId}:${playerId}${cycle}`;
     const hash = crypto.createHash("sha256").update(canonical).digest("hex").slice(0, 32);
     return `res_match_${hash}`;
   }
@@ -51,7 +55,8 @@ export function generateReservationKey(intentData: any, playerId: string): strin
     const canonicalItemDescriptors: string[] = [];
     for (const item of items) {
       if (item.type === "match" && item.matchId && item.paymentId) {
-        canonicalItemDescriptors.push(`m:${item.matchId}:${item.paymentId}`);
+        const c = intentData.matchCycles?.[`${item.matchId}:${item.paymentId}`];
+        canonicalItemDescriptors.push(`m:${item.matchId}:${item.paymentId}${Number.isInteger(c) && c > 0 ? `:c${c}` : ""}`);
       } else if (item.type === "other" && item.feeId) {
         canonicalItemDescriptors.push(`o:${item.feeId}`);
       } else if (item.isLateFee && item.matchId) {
@@ -1674,7 +1679,7 @@ export async function derivePayableAmount(
       amount: calculatedAmount,
       verifiedIntent: {
         type: "match",
-        reservationKey: generateReservationKey(intentData, playerId),
+        reservationKey: generateReservationKey({ ...intentData, paymentCycle: paymentCycleOf(payData) }, playerId),
         matchId,
         paymentId,
         playerId,
@@ -1697,6 +1702,7 @@ export async function derivePayableAmount(
     let calculatedAmount = 0;
     const verifiedItems: any[] = [];
     const seenItemKeys = new Set<string>();
+    const matchCycles: Record<string, number> = {};
 
     for (const item of items) {
       if (item.type === "match" && item.matchId && item.paymentId) {
@@ -1727,6 +1733,9 @@ export async function derivePayableAmount(
             pData.feeOverride !== undefined
               ? Number(pData.feeOverride)
               : Number(mData.fee || 0);
+
+          const cycle = paymentCycleOf(pData);
+          if (cycle > 0) matchCycles[`${item.matchId}:${item.paymentId}`] = cycle;
 
           if (fee > 0) {
             calculatedAmount += fee;
@@ -1867,7 +1876,8 @@ export async function derivePayableAmount(
       amount: calculatedAmount,
       verifiedIntent: {
         type: "finance_dues",
-        reservationKey: generateReservationKey(intentData, playerId),
+        // Cycles are server-derived; any client-sent value is overwritten.
+        reservationKey: generateReservationKey({ ...intentData, matchCycles }, playerId),
         playerId,
         userId: authUid,
         items: verifiedItems,

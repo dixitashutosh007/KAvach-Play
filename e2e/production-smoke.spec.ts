@@ -25,10 +25,10 @@ test.describe("Production-Build Smoke Verification Suite (NODE_ENV=production)",
     expect(response!.status(), "HTTP status must be 200").toBe(200);
 
     // 1. Wait for application readiness: authoritative LoginScreen branding
-    const brandHeading = page.locator('h1:has-text("Kavach Play")');
+    const brandHeading = page.locator('h1:has-text("KAvach Play")');
     await expect(brandHeading).toBeVisible({ timeout: 15_000 });
 
-    const portalSubheading = page.locator("text=Sports Management Portal");
+    const portalSubheading = page.locator("text=KAvach Cricket Club").first();
     await expect(portalSubheading).toBeVisible({ timeout: 5000 });
 
     // 2. Unauthenticated user must see phone/google authentication entry point (non-conditional)
@@ -74,7 +74,7 @@ test.describe("Production-Build Smoke Verification Suite (NODE_ENV=production)",
     expect(response!.status(), "HTTP status must be 200").toBe(200);
 
     // Wait for application readiness
-    const brandHeading = page.locator('h1:has-text("Kavach Play")');
+    const brandHeading = page.locator('h1:has-text("KAvach Play")');
     await expect(brandHeading).toBeVisible({ timeout: 15_000 });
 
     // Verify each synthetic hook:

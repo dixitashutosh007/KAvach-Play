@@ -66,6 +66,22 @@ function assess(
 const isAbandonedMatch = (m: any): boolean =>
   m?.abandoned === true || m?.status === "abandoned" || m?.result === "Abandoned";
 
+/**
+ * A refunded Razorpay payment: the row still carries the original `razorpayPaymentId`
+ * (history is never overwritten), and a server-only reversal (finance/match-ledger)
+ * records that exact payment as refunded. Such an Unpaid row is payable again.
+ */
+export function isRefundedGatewayPayment(p: any): boolean {
+  const id = typeof p?.razorpayPaymentId === "string" ? p.razorpayPaymentId.trim() : "";
+  if (!id || !Array.isArray(p?.reversals)) return false;
+  return p.reversals.some((r: any) => String(r?.original?.razorpayPaymentId || "").trim() === id);
+}
+
+/** Number of recorded reversals: each one starts a new payment cycle for the same row. */
+export function paymentCycleOf(p: any): number {
+  return Array.isArray(p?.reversals) ? p.reversals.length : 0;
+}
+
 /** §15 match fee. `snapshotPaise` is the fee the payer was charged at order time. */
 export function classifyMatchFee(input: {
   key: string;
@@ -94,7 +110,7 @@ export function classifyMatchFee(input: {
   if (!Number.isFinite(input.snapshotPaise) || toPaise(Math.max(fee, 0)) !== input.snapshotPaise) {
     return assess(base, "CHANGED", "OBLIGATION_CHANGED");
   }
-  if ((p.status === "Unpaid" || p.status === "Failed") && !p.razorpayPaymentId) {
+  if ((p.status === "Unpaid" || p.status === "Failed") && (!p.razorpayPaymentId || isRefundedGatewayPayment(p))) {
     return assess(base, "PAYABLE", "OK");
   }
   return assess(base, "UNCLASSIFIABLE", "OBLIGATION_UNCLASSIFIABLE");

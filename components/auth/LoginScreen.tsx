@@ -3,11 +3,13 @@
 import { useState } from "react";
 import Link from "next/link";
 import { motion } from "motion/react";
-import { Shield, Trophy, ChevronRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { PhoneLoginForm } from "@/components/PhoneLoginForm";
+import { LoginBrandHero } from "@/components/auth/LoginBrandHero";
 
 /**
- * The unauthenticated landing page: club branding + choice of phone OTP,
+ * The unauthenticated landing page: KAvach branding (shield, "Play" wordmark and a
+ * looping white-ball delivery, see LoginBrandHero) + choice of phone OTP,
  * Google, or email/password login. Owns all its own state — the parent
  * only supplies the auth actions and theme.
  */
@@ -54,69 +56,41 @@ export function LoginScreen({
         <motion.div
           animate={{ scale: [1, 1.25, 1], x: [0, 40, 0], y: [0, -30, 0] }}
           transition={{ duration: 10, repeat: Infinity, ease: "easeInOut" }}
-          className="absolute top-1/4 -left-20 w-80 h-80 rounded-full bg-accent/10 blur-3xl pointer-events-none"
+          className="absolute top-1/4 -left-20 w-80 h-80 rounded-full bg-[#D51F43]/10 blur-3xl pointer-events-none"
         />
         <motion.div
           animate={{ scale: [1.3, 1, 1.3], x: [0, -40, 0], y: [0, 40, 0] }}
           transition={{ duration: 12, repeat: Infinity, ease: "easeInOut" }}
-          className="absolute bottom-1/4 -right-20 w-80 h-80 rounded-full bg-accent/5 blur-3xl pointer-events-none"
+          className="absolute bottom-1/4 -right-20 w-80 h-80 rounded-full bg-[#D6A52B]/10 blur-3xl pointer-events-none"
         />
-      </div>
-
-      {/* Decorative background vectors */}
-      <div className="absolute inset-0 pointer-events-none z-0">
-        <motion.div
-          animate={{ y: [0, -12, 0], rotate: [0, 360] }}
-          transition={{ duration: 16, repeat: Infinity, ease: "linear" }}
-          className="absolute top-1/4 right-1/4 opacity-10"
-        >
-          <Trophy className="h-6 w-6 text-accent" />
-        </motion.div>
-        <motion.div
-          animate={{ y: [0, 12, 0], rotate: [0, -360] }}
-          transition={{ duration: 20, repeat: Infinity, ease: "linear" }}
-          className="absolute bottom-1/3 left-1/4 opacity-5"
-        >
-          <Shield className="h-5 w-5 text-accent" />
-        </motion.div>
       </div>
 
       <motion.div
         initial={{ opacity: 0, y: 40, scale: 0.93 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ type: "spring", stiffness: 90, damping: 15, mass: 0.9, delay: 0.05 }}
-        className="bg-surface relative p-8 sm:p-10 rounded-2xl max-w-sm w-full text-center border border-border shadow-[0_20px_50px_rgba(0,0,0,0.5)] backdrop-blur-2xl z-10"
+        data-testid="login-card"
+        className="bg-surface relative rounded-2xl max-w-sm w-full text-center border border-border shadow-[0_20px_50px_rgba(163,15,45,0.18)] z-10 overflow-hidden"
       >
-        <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-transparent via-accent/40 to-transparent" />
+        <LoginBrandHero />
+        <div className="p-6 sm:p-8">
 
-        <div className="mb-8">
-          <motion.div
-            initial={{ scale: 0, rotate: -30 }}
-            animate={{ scale: 1, rotate: 0 }}
-            transition={{ type: "spring", stiffness: 180, damping: 12, delay: 0.25 }}
-            className="w-16 h-16 mx-auto mb-4 bg-gradient-to-br from-accent/20 to-accent/5 rounded-2xl border border-accent/20 flex items-center justify-center shadow-[0_0_20px_rgba(213,31,67,0.15)] animate-pulse"
-          >
-            <Shield className="w-8 h-8 text-accent" />
-          </motion.div>
-          <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.35 }}
-          >
-            <h1 className="font-extrabold text-4xl tracking-tight text-text-primary mb-1.5">
-              Kavach Play
-            </h1>
-            <span className="text-accent/80 text-[10px] font-bold uppercase tracking-[0.3em] block mb-3">
-              Sports Management Portal
-            </span>
-            <p className="text-text-secondary text-xs leading-relaxed max-w-[280px] mx-auto">
-              Kavach Play provides a comprehensive suite of tools to manage your
-              cricket club. Track player records, manage finances, monitor match
-              statistics via leaderboards, and schedule match fixtures with ease.
-              Sign in to access your club profile!
-            </p>
-          </motion.div>
-        </div>
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.35 }}
+          className="mb-6"
+        >
+          <h1 className="font-extrabold text-2xl tracking-tight text-text-primary">
+            KAvach Play
+          </h1>
+          <span className="text-[#A30F2D] text-[10px] font-bold uppercase tracking-[0.3em] block mt-1 mb-2">
+            KAvach Cricket Club
+          </span>
+          <p className="text-text-secondary text-sm leading-relaxed max-w-[280px] mx-auto">
+            Matches, availability, dues and club news in one place. Sign in to join the team.
+          </p>
+        </motion.div>
 
         {authMethod === "phone" ? (
           <PhoneLoginForm
@@ -269,12 +243,13 @@ export function LoginScreen({
             </div>
           </form>
         )}
+        </div>
       </motion.div>
 
       {/* Footer with Privacy Policy */}
       <div className="absolute bottom-6 left-0 right-0 flex flex-col items-center justify-center gap-2 z-10">
         <p className="text-text-primary/30 text-[10px]">
-          &copy; {new Date().getFullYear()} Kavach Play. All rights reserved.
+          &copy; {new Date().getFullYear()} KAvach Cricket Club. All rights reserved.
         </p>
         <div className="flex gap-4">
           <Link

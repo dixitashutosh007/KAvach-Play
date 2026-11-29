@@ -16,6 +16,13 @@ describe("Dues report", () => {
     assert.doesNotMatch(dues, /Email Remind All|Email Remind \(/);
     assert.doesNotMatch(src("components/FinanceTab.tsx"), /Settings → Email Settings/);
   });
+  it("no email reminder button for any player (owner decision 2026-11-29); WhatsApp stays", () => {
+    assert.doesNotMatch(dues, /\/api\/email\/send/);
+    const fin = src("components/FinanceTab.tsx");
+    assert.doesNotMatch(fin, /Email Remind/);
+    assert.doesNotMatch(fin, /"\/api\/email\/send",[\s\S]{0,200}action: "due_reminder"/);
+    assert.match(dues, /\/api\/whatsapp\/send/);
+  });
   it("total, selection and WhatsApp actions sit on one non-wrapping line", () => {
     const bar = dues.slice(dues.indexOf('data-testid="dues-action-bar"'), dues.indexOf("Copy<span"));
     assert.match(bar, /flex-nowrap[^"]*whitespace-nowrap/);

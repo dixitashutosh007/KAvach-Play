@@ -152,3 +152,33 @@ describe("B2: §16 renewal computation", () => {
     assert.equal(expiryToDayNumber("2026-02-30"), null);
   });
 });
+
+describe("Re-payment after a recorded refund (owner decision 2026-11-29)", async () => {
+  const { isRefundedGatewayPayment, paymentCycleOf, classifyMatchFee: classify } = await import("../lib/payment-decision.ts");
+  const { generateReservationKey } = await import("../lib/razorpay-order.ts");
+  const match = { fee: 500 };
+  const cls = (payment) =>
+    classify({ key: "k", path: "p", snapshotPaise: 50000, intentPlayerId: "p1", paymentPlayerId: "p1", payment, match }).cls;
+  const refunded = { playerId: "p1", status: "Unpaid", razorpayPaymentId: "pay_A", reversals: [{ original: { razorpayPaymentId: "pay_A" }, resultStatus: "Unpaid" }] };
+
+  it("an Unpaid row whose Razorpay payment was refunded is payable again", () => {
+    assert.equal(isRefundedGatewayPayment(refunded), true);
+    assert.equal(cls(refunded), "PAYABLE");
+  });
+  it("an Unpaid row holding an unrefunded (or different) Razorpay payment stays unclassifiable", () => {
+    assert.equal(cls({ ...refunded, reversals: [] }), "UNCLASSIFIABLE");
+    assert.equal(cls({ ...refunded, razorpayPaymentId: "pay_B" }), "UNCLASSIFIABLE");
+  });
+  it("a Paid row is settled whatever its reversal history", () => {
+    assert.equal(cls({ ...refunded, status: "Paid" }), "SETTLED");
+  });
+  it("each recorded reversal gives the same obligation a new reservation key; no reversal keeps the legacy key", () => {
+    const base = { type: "match", matchId: "m1", paymentId: "pm" };
+    const k0 = generateReservationKey(base, "p1");
+    assert.equal(generateReservationKey({ ...base, paymentCycle: 0 }, "p1"), k0);
+    const k1 = generateReservationKey({ ...base, paymentCycle: paymentCycleOf(refunded) }, "p1");
+    assert.notEqual(k1, k0);
+    const dues = { type: "finance_dues", items: [{ type: "match", matchId: "m1", paymentId: "pm" }] };
+    assert.notEqual(generateReservationKey({ ...dues, matchCycles: { "m1:pm": 1 } }, "p1"), generateReservationKey(dues, "p1"));
+  });
+});

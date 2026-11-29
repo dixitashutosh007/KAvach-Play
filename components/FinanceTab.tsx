@@ -987,32 +987,6 @@ function OtherFeesAdmin({ store }: { store: ReturnType<typeof useStore> }) {
                           WA Remind
                         </button>
                       )}
-                      {fee.status === "Unpaid" && p?.email && (
-                        <button
-                          onClick={async () => {
-                            try {
-                              const res = await authedFetch("/api/email/send", {
-                                method: "POST",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({
-                                  action: "due_reminder",
-                                  playerId: p.id,
-                                }),
-                              });
-                              const data = await res.json().catch(() => ({}));
-                              if (!res.ok || !data.success) {
-                                throw new Error(data.error || "Failed to send email reminder.");
-                              }
-                              toast("Email reminder sent successfully!", "success");
-                            } catch (e: any) {
-                              toast(`Failed: ${e.message || "Failed to send email reminder."}`, "error");
-                            }
-                          }}
-                          className="bg-accent/20 hover:bg-accent/30 text-accent font-bold text-[9px] uppercase tracking-widest px-2 py-1 rounded transition whitespace-nowrap cursor-pointer"
-                        >
-                          Email Remind
-                        </button>
-                      )}
                       <span
                         className={`text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded border ${isPaid ? "text-emerald-400 border-emerald-400/30 bg-emerald-400/10" : "text-red-400 border-red-400/30 bg-red-400/10"}`}
                       >

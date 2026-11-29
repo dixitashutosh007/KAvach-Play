@@ -582,4 +582,109 @@ describe("B2: duplicate settlement protection (Firestore emulator)", { skip }, (
     assert.equal(replay.json.outcome, "already_processed");
     assert.deepEqual([await data(o.path), await data(`gatewayPayments/${t.pay}`), await data(`razorpayIntents/${t.intentId}`)], committed);
   });
+  // ── Re-payment after a recorded refund (owner decision 2026-11-29) ──
+  // A refund keeps the row (status → Unpaid, original razorpayPaymentId kept, reversal appended
+  // by /api/finance/match-ledger). The player must be able to pay that match fee online again.
+
+  async function linkedMatchFee(fee = 500) {
+    const authUid = uid("uid");
+    const o = await seedMatchFee({ fee });
+    await db.doc(`players/${o.playerId}`).set({ name: "Player", authUid });
+    await db.doc(`matches/${o.matchId}`).set({ fee, date: today(), opponent: "XI" });
+    return { ...o, authUid };
+  }
+  async function orderMatch(o, intentData = {}) {
+    const res = await orderPOST(new Request("http://localhost/api/razorpay/order", {
+      method: "POST", headers: { "content-type": "application/json", "x-test-uid": o.authUid },
+      body: JSON.stringify({ intentData: { type: "match", matchId: o.matchId, paymentId: o.paymentId, ...intentData } }),
+    }));
+    const json = await res.json();
+    return { status: res.status, json, intentId: json.intentId, order: json.id, pay: `pay_${uid("R")}` };
+  }
+  /** The row exactly as the ledger's reversePayment leaves it (keep in squad). */
+  async function recordRefund(path) {
+    const row = await data(path);
+    await db.doc(path).update({
+      status: "Unpaid",
+      reversals: [...(row.reversals || []), {
+        amount: 500, method: "razorpay_refund", reference: "rfnd_test", reason: "Test refund", removedFromSquad: false,
+        original: { status: "Paid", razorpayPaymentId: row.razorpayPaymentId ?? null }, resultStatus: "Unpaid", by: "u_fin", byName: "Fin", at: new Date().toISOString(),
+      }],
+    });
+  }
+
+  it("B2-R1 paid → refunded (kept in squad) → paid online again: new order, new reservation, row Paid with the new payment, history kept", async () => {
+    const o = await linkedMatchFee();
+    const first = await orderMatch(o);
+    assert.equal(first.status, 200, JSON.stringify(first.json));
+    assert.equal((await pay(first)).json.outcome, "processed");
+    const paidOnce = await data(o.path);
+    assert.equal(paidOnce.status, "Paid");
+    assert.equal(paidOnce.razorpayPaymentId, first.pay);
+
+    // Before the refund is recorded, a second order is still refused.
+    assert.notEqual((await orderMatch(o)).status, 200);
+
+    await recordRefund(o.path);
+    const second = await orderMatch(o);
+    assert.equal(second.status, 200, JSON.stringify(second.json));
+    const k1 = (await data(`razorpayIntents/${first.intentId}`)).reservationKey;
+    const k2 = (await data(`razorpayIntents/${second.intentId}`)).reservationKey;
+    assert.notEqual(k2, k1, "a refunded obligation gets a fresh reservation");
+    assert.equal((await data(`paymentReservations/${k1}`)).isPaid, true, "the first reservation stays paid (history)");
+
+    const r = await pay(second);
+    assert.equal(r.json.outcome, "processed", JSON.stringify(r.json));
+    const row = await data(o.path);
+    assert.equal(row.status, "Paid");
+    assert.equal(row.razorpayPaymentId, second.pay);
+    assert.equal(row.reversals.length, 1);
+    assert.equal(row.reversals[0].original.razorpayPaymentId, first.pay, "the refunded payment stays on record");
+    assert.ok(await data(`gatewayPayments/${first.pay}`));
+    assert.ok(await data(`gatewayPayments/${second.pay}`));
+
+    // Replays of either payment never double-apply.
+    assert.equal((await pay(second)).json.outcome, "already_processed");
+    assert.equal((await pay(first)).json.outcome, "already_processed");
+    assert.equal((await data(o.path)).razorpayPaymentId, second.pay);
+  });
+
+  it("B2-R2 Unpaid row still holding a Razorpay payment with NO recorded refund is not re-applied", async () => {
+    const o = await linkedMatchFee();
+    await db.doc(o.path).set({ playerId: o.playerId, status: "Unpaid", razorpayPaymentId: "pay_unrefunded" });
+    const t = await matchIntent(o);
+    const r = await pay(t);
+    assert.notEqual(r.json.outcome, "processed");
+    const row = await data(o.path);
+    assert.equal(row.status, "Unpaid");
+    assert.equal(row.razorpayPaymentId, "pay_unrefunded");
+  });
+
+  it("B2-R3 the refund cycle is server-derived: a client-sent paymentCycle / matchCycles cannot change the reservation", async () => {
+    const o = await linkedMatchFee();
+    const a = await orderMatch(o);
+    const b = await orderMatch(o, { paymentCycle: 7 });
+    assert.equal(a.status, 200);
+    assert.equal(b.status, 200);
+    assert.equal(
+      (await data(`razorpayIntents/${a.intentId}`)).reservationKey,
+      (await data(`razorpayIntents/${b.intentId}`)).reservationKey,
+    );
+  });
+
+  it("B2-R4 a refunded match fee can also be paid again through the dues bundle", async () => {
+    const o = await linkedMatchFee();
+    const first = await orderMatch(o);
+    assert.equal((await pay(first)).json.outcome, "processed");
+    await recordRefund(o.path);
+    const res = await orderPOST(new Request("http://localhost/api/razorpay/order", {
+      method: "POST", headers: { "content-type": "application/json", "x-test-uid": o.authUid },
+      body: JSON.stringify({ intentData: { type: "finance_dues", playerId: o.playerId, items: [{ type: "match", matchId: o.matchId, paymentId: o.paymentId }] } }),
+    }));
+    const json = await res.json();
+    assert.equal(res.status, 200, JSON.stringify(json));
+    const r = await pay({ intentId: json.intentId, order: json.id, pay: `pay_${uid("D")}` });
+    assert.equal(r.json.outcome, "processed", JSON.stringify(r.json));
+    assert.equal((await data(o.path)).status, "Paid");
+  });
 });

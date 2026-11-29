@@ -178,12 +178,13 @@ test("F3: reminder authorization enforces action=due_reminder and server-side du
   assert.match(waRoute, /isDueReminder = body\?\.action === "due_reminder"/);
 
   const duesTab = fs.readFileSync(path.join(root, "components/DuesAndRemindersTab.tsx"), "utf8");
-  // Every reminder send (bulk WhatsApp, per-player WhatsApp, per-player email) supplies
-  // action: "due_reminder" and playerId. Bulk email reminders were removed (2026-11-29).
+  // Every reminder send (bulk WhatsApp, per-player WhatsApp) supplies action: "due_reminder"
+  // and playerId. Email reminders were removed from the Dues report entirely (2026-11-29).
   const sendCalls = duesTab.match(/authedFetch\("\/api\/(?:email|whatsapp)\/send"/g) || [];
   const dueReminderMatches = duesTab.match(/action:\s*"due_reminder"/g) || [];
   const playerIdMatches = duesTab.match(/playerId:\s*(?:data|item)\.player\.id/g) || [];
-  assert.equal(sendCalls.length, 3);
+  assert.equal(sendCalls.length, 2);
+  assert.doesNotMatch(duesTab, /\/api\/email\/send/);
   assert.equal(dueReminderMatches.length, sendCalls.length);
   assert.equal(playerIdMatches.length, sendCalls.length);
   assert.doesNotMatch(duesTab, /Email Remind All/);
@@ -248,7 +249,8 @@ test("FND-02: Assigned Fees Ledger uses authorized due_reminder endpoints withou
   assert.doesNotMatch(financeTab, /wa\.me/);
   assert.match(financeTab, /\/api\/whatsapp\/send/);
   assert.match(financeTab, /fee\.status === "Unpaid" && p\?\.mobile/);
-  assert.match(financeTab, /fee\.status === "Unpaid" && p\?\.email/);
+  // Email reminders removed (owner decision 2026-11-29); WhatsApp is the only reminder channel.
+  assert.doesNotMatch(financeTab, /fee\.status === "Unpaid" && p\?\.email/);
 
   const duesTab = fs.readFileSync(path.join(root, "components/DuesAndRemindersTab.tsx"), "utf8");
   assert.match(duesTab, /\{isSuperAdmin && \(\s*<button[\s\S]*?WA \(Manual\)/);

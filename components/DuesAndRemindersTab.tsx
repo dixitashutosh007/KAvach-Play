@@ -32,11 +32,6 @@ export function DuesAndRemindersTab({
   const bulkRemindLockRef = useRef(false);
 
 
-  // Template for the per-player "Email" reminder button (Settings → Email Templates → Due Reminder).
-  const defaultTemplate = {
-    subject: "Pending Fee Reminder - {{clubName}}",
-    body: "Hi {{playerName}},\n\nThis is a friendly reminder that you have an outstanding fee of {{amount}} for: {{duesText}}.\n\nPlease log in to clear your dues at your earliest convenience using this link: {{link}}\n\nBest regards,\n{{clubName}} Admin Team",
-  };
 
   return (
     <div className="space-y-6">
@@ -195,7 +190,7 @@ export function DuesAndRemindersTab({
                 <h2 className="text-xl font-bold tracking-tight text-text-primary flex items-center gap-2">
                   Dues Report
                 </h2>
-                {/* One line at every width: total, selection and the WhatsApp actions (email reminders are per player only). */}
+                {/* One line at every width: total, selection and the WhatsApp actions (no email reminders: dues are chased on WhatsApp). */}
                 <div data-testid="dues-action-bar" className="flex items-center flex-nowrap gap-1.5 sm:gap-3 bg-surface-hover py-1.5 px-2 sm:px-3 rounded-xl border border-border overflow-x-auto no-scrollbar whitespace-nowrap">
                    <div className="shrink-0 text-[10px] font-bold uppercase tracking-wider sm:tracking-widest text-red-700"><span className="sm:hidden">Due</span><span className="hidden sm:inline">Total Due:</span> ₹{grandDue}</div>
                    <div className="shrink-0 w-px h-4 bg-border"></div>
@@ -500,48 +495,6 @@ export function DuesAndRemindersTab({
                                     WA API
                                   </button>
 
-                                  {item.player.email && (
-                                     <button
-                                       onClick={async () => {
-                                         const link = `${window.location.origin}/pay/${item.player.id}`;
-                                         try {
-                                           const reminderTemplate = store.appConfig?.emailTemplates?.due_reminder || defaultTemplate;
-                                           const renderTpl = (txt: string) => {
-                                             return txt
-                                               .replace(/{{clubName}}/g, store.appConfig?.clubName || "Kavach Play")
-                                               .replace(/{{playerName}}/g, item.player.name || "Player")
-                                               .replace(/{{amount}}/g, `₹${item.amount}`)
-                                               .replace(/{{duesText}}/g, item.desc)
-                                               .replace(/{{link}}/g, link);
-                                           };
-                                           const res = await authedFetch("/api/email/send", {
-                                             method: "POST",
-                                             headers: { "Content-Type": "application/json" },
-                                             body: JSON.stringify({
-                                               action: "due_reminder",
-                                               playerId: item.player.id,
-                                               to: [item.player.email],
-                                               subject: renderTpl(reminderTemplate.subject),
-                                               text: renderTpl(reminderTemplate.body),
-                                               config: store.appConfig,
-                                             })
-                                           });
-
-                                           if (!res.ok) {
-                                             const errData = await res.json().catch(() => ({}));
-                                             throw new Error(errData.error || "Network error");
-                                           }
-
-                                           toast("Email reminder sent successfully!", "success");
-                                         } catch (e: any) {
-                                           toast(`Failed: ${e.message || "Failed to send email reminder."}`, "error");
-                                         }
-                                       }}
-                                       className="bg-accent/20 hover:bg-accent/30 text-accent font-bold text-[9px] uppercase tracking-widest px-2 py-1 rounded transition whitespace-nowrap"
-                                     >
-                                       Email
-                                     </button>
-                                  )}
                                   <button
                                     onClick={() => {
                                       const link = `${window.location.origin}/pay/${item.player.id}`;
