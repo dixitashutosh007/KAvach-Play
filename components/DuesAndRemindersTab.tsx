@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef } from "react";
+import { isLateFeeExemption, isRecordedLateFee } from "@/lib/payment-decision";
 import { authedFetch } from "@/lib/authed-fetch";
 import { ChevronDown, ChevronRight, Trash2, ArrowUpDown, Check, X, ShieldAlert } from "lucide-react";
 import { formatDate, computeLateFees } from "@/lib/utils";
@@ -12,12 +13,10 @@ export function DuesAndRemindersTab({
   store,
   isFinanceAdmin,
   isSuperAdmin,
-  onNavigateToSettings,
 }: {
   store: any;
   isFinanceAdmin: boolean;
   isSuperAdmin?: boolean;
-  onNavigateToSettings?: () => void;
 }) {
   const { toast } = useToast();
   const { confirm: confirmAction } = useConfirm();
@@ -32,7 +31,8 @@ export function DuesAndRemindersTab({
   const [isSendingBulk, setIsSendingBulk] = useState(false);
   const bulkRemindLockRef = useRef(false);
 
-  // Email template used by manual "Send Reminder" buttons (configured in Settings → Email Settings).
+
+  // Template for the per-player "Email" reminder button (Settings → Email Templates → Due Reminder).
   const defaultTemplate = {
     subject: "Pending Fee Reminder - {{clubName}}",
     body: "Hi {{playerName}},\n\nThis is a friendly reminder that you have an outstanding fee of {{amount}} for: {{duesText}}.\n\nPlease log in to clear your dues at your earliest convenience using this link: {{link}}\n\nBest regards,\n{{clubName}} Admin Team",
@@ -60,16 +60,6 @@ export function DuesAndRemindersTab({
             );
           })}
         </div>
-        {isSuperAdmin && onNavigateToSettings && (
-          <button
-            type="button"
-            data-testid="finance-email-templates-shortcut"
-            onClick={onNavigateToSettings}
-            className="px-3 py-1.5 text-xs font-bold text-scarlet hover:underline whitespace-nowrap cursor-pointer"
-          >
-            Email Templates (Settings) →
-          </button>
-        )}
       </div>
 
 
@@ -119,17 +109,11 @@ export function DuesAndRemindersTab({
                 if (classifyMatchPayment(pay, m.fee || 0).outstanding <= 0) return;
                 const matchLabel = `vs ${m.opponent || "Match"} (${formatDate(m.date)})`;
                 const exempted = store.otherFees.some(
-                  (f: any) => f.playerId === p.id && f.title?.startsWith("Late Fee Exemption:") && f.title?.includes(m.id) && f.status !== "Cancelled",
+                  (f: any) => f.playerId === p.id && isLateFeeExemption(f, m.id),
                 );
                 if (exempted) return;
                 const alreadyRecorded = store.otherFees.some(
-                  (f: any) =>
-                    f.playerId === p.id &&
-                    f.status !== "Cancelled" &&
-                    (
-                      (f.title?.startsWith("Late Fee") && (f.title?.includes(m.id) || f.title?.includes(matchLabel) || f.comment?.includes(m.id))) ||
-                      (f.templateId && f.templateId.includes(`latefee_${m.id}`))
-                    ),
+                  (f: any) => f.playerId === p.id && isRecordedLateFee(f, m.id, matchLabel),
                 );
                 if (alreadyRecorded) return;
                 const fees = computeLateFees(m.date, m.id, p.id, matchLabel);
@@ -211,9 +195,10 @@ export function DuesAndRemindersTab({
                 <h2 className="text-xl font-bold tracking-tight text-text-primary flex items-center gap-2">
                   Dues Report
                 </h2>
-                <div className="flex items-center flex-wrap gap-2 sm:gap-3 bg-surface-hover py-1.5 px-3 rounded-xl border border-border">
-                   <div className="text-[10px] font-bold uppercase tracking-widest text-red-400">Total Due: ₹{grandDue}</div>
-                   <div className="w-px h-4 bg-border"></div>
+                {/* One line at every width: total, selection and the WhatsApp actions (email reminders are per player only). */}
+                <div data-testid="dues-action-bar" className="flex items-center flex-nowrap gap-1.5 sm:gap-3 bg-surface-hover py-1.5 px-2 sm:px-3 rounded-xl border border-border overflow-x-auto no-scrollbar whitespace-nowrap">
+                   <div className="shrink-0 text-[10px] font-bold uppercase tracking-wider sm:tracking-widest text-red-700"><span className="sm:hidden">Due</span><span className="hidden sm:inline">Total Due:</span> ₹{grandDue}</div>
+                   <div className="shrink-0 w-px h-4 bg-border"></div>
                    <button
                      type="button"
                      onClick={() => {
@@ -221,100 +206,22 @@ export function DuesAndRemindersTab({
                        const allSel = filteredDues.every((d: any) => selectedDues.has(d.uid));
                        setSelectedDues(allSel ? new Set() : new Set(filteredDues.map((d: any) => d.uid)));
                      }}
-                     className="text-[9px] font-bold uppercase tracking-widest text-brand hover:underline cursor-pointer"
+                     className="shrink-0 text-[9px] font-bold uppercase tracking-widest text-brand hover:underline cursor-pointer"
                    >
                      {filteredDues.length > 0 && filteredDues.every((d: any) => selectedDues.has(d.uid))
-                       ? "Deselect All"
-                       : `Select All (${filteredDues.length})`}
+                       ? <>Deselect<span className="hidden sm:inline"> All</span></>
+                       : <><span className="hidden sm:inline">Select </span>All ({filteredDues.length})</>}
                    </button>
                    {hasSelection && (
                      <button
                        type="button"
                        onClick={() => setSelectedDues(new Set())}
-                       className="text-[9px] font-bold uppercase tracking-widest text-text-secondary hover:underline cursor-pointer"
+                       className="shrink-0 text-[9px] font-bold uppercase tracking-widest text-text-secondary hover:underline cursor-pointer"
                      >
                        Clear ({selectedDues.size})
                      </button>
                    )}
 
-                   <button
-                     disabled={isSendingBulk}
-                     onClick={async () => {
-                       if (bulkRemindLockRef.current || isSendingBulk) return;
-                       const targetDues = hasSelection ? filteredDues.filter((d: any) => selectedDues.has(d.uid)) : filteredDues;
-                       if (targetDues.length === 0) {
-                         toast("No dues found to remind."); return;
-                       }
-
-                       const byEmail: Record<string, any> = {};
-                       targetDues.forEach((d: any) => {
-                          if (!d.player.email) return;
-                          const key = d.player.id || d.player.email;
-                          if (!byEmail[key]) byEmail[key] = { player: d.player, dues: [], total: 0 };
-                          byEmail[key].dues.push(d);
-                          byEmail[key].total += d.amount;
-                       });
-
-                       const playersWithEmail = Object.values(byEmail);
-                       if (playersWithEmail.length === 0) {
-                         toast("None of the included players have an email address stored.");
-                         return;
-                       }
-
-                       bulkRemindLockRef.current = true;
-                       let sentCount = 0;
-                       let failCount = 0;
-
-                       try {
-                         if (!await confirmAction({ message: `Send an email reminder to ${playersWithEmail.length} recipient(s) (${hasSelection ? 'selected dues' : 'all visible dues'})?` })) return;
-                         setIsSendingBulk(true);
-                         for (const data of playersWithEmail) {
-                            const link = `${window.location.origin}/pay/${data.player.id}`;
-                            try {
-                              const reminderTemplate = store.appConfig?.emailTemplates?.due_reminder || defaultTemplate;
-                              const renderTpl = (txt: string) => {
-                                return txt
-                                  .replace(/{{clubName}}/g, store.appConfig?.clubName || "Kavach Play")
-                                  .replace(/{{playerName}}/g, data.player.name || "Player")
-                                  .replace(/{{amount}}/g, `₹${data.total}`)
-                                  .replace(/{{duesText}}/g, data.dues.map((d: any) => `${d.desc} (₹${d.amount})`).join(", "))
-                                  .replace(/{{link}}/g, link);
-                              };
-                              const res = await authedFetch("/api/email/send", {
-                                method: "POST",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({
-                                  action: "due_reminder",
-                                  playerId: data.player.id,
-                                  to: [data.player.email],
-                                  subject: renderTpl(reminderTemplate.subject),
-                                  text: renderTpl(reminderTemplate.body),
-                                  config: store.appConfig,
-                                })
-                              });
-
-                              if (res.ok && (await res.json()).success) {
-                                sentCount++;
-                              } else {
-                                failCount++;
-                              }
-                            } catch {
-                              failCount++;
-                            }
-                         }
-                         toast(
-                           `Email reminders finished. Sent: ${sentCount}, Failed: ${failCount}`,
-                           failCount === 0 ? "success" : "error",
-                         );
-                       } finally {
-                         setIsSendingBulk(false);
-                         bulkRemindLockRef.current = false;
-                       }
-                     }}
-                     className={`${hasSelection ? 'bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500/30' : 'bg-accent/20 text-accent hover:bg-accent/30'} disabled:opacity-50 transition text-[9px] font-bold uppercase tracking-widest px-2 py-1 rounded whitespace-nowrap cursor-pointer`}
-                   >
-                     {isSendingBulk ? "Sending..." : hasSelection ? `Email Remind (${selectedDues.size})` : "Email Remind All"}
-                   </button>
                    <button
                      disabled={isSendingBulk}
                      onClick={async () => {
@@ -394,9 +301,9 @@ export function DuesAndRemindersTab({
                          bulkRemindLockRef.current = false;
                        }
                      }}
-                     className="bg-emerald-500/20 text-emerald-700 hover:bg-emerald-500/30 disabled:opacity-50 transition text-[9px] font-bold uppercase tracking-widest px-2 py-1 rounded whitespace-nowrap cursor-pointer"
+                     className="shrink-0 bg-emerald-500/20 text-emerald-800 hover:bg-emerald-500/30 disabled:opacity-50 transition text-[9px] font-bold uppercase tracking-widest px-2 py-1 rounded whitespace-nowrap cursor-pointer"
                    >
-                     {isSendingBulk ? "Sending..." : hasSelection ? `WhatsApp (${selectedDues.size})` : "WhatsApp All"}
+                     {isSendingBulk ? "Sending..." : hasSelection ? `WhatsApp (${selectedDues.size})` : <>WhatsApp<span className="hidden sm:inline"> All</span></>}
                    </button>
                    <button
                      onClick={() => {
@@ -430,9 +337,9 @@ export function DuesAndRemindersTab({
                         navigator.clipboard.writeText(text.trim());
                         toast("WhatsApp Report Copied to Clipboard!", "success");
                      }}
-                     className="bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 transition text-[9px] font-bold uppercase tracking-widest px-2 py-1 rounded whitespace-nowrap"
+                     className="shrink-0 bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition text-[9px] font-bold uppercase tracking-widest px-2 py-1 rounded whitespace-nowrap cursor-pointer"
                    >
-                     Copy WhatsApp Report
+                     Copy<span className="hidden sm:inline"> WhatsApp Report</span>
                    </button>
                 </div>
              </div>
@@ -670,6 +577,9 @@ const MANUAL_METHODS: { key: ManualPaymentMethod; label: string; desc: string }[
   { key: "part_of_plan", label: "Part of Other Plan", desc: "Enter split: collected + offset" },
 ];
 
+/** Header and rows are separate grids, so every track is fixed (no `auto`) to keep columns aligned. */
+const DUES_TABLE_COLS = "grid grid-cols-[minmax(0,1fr)_64px_minmax(0,1.2fr)_84px] sm:grid-cols-[minmax(0,1fr)_96px_minmax(0,1.6fr)_176px] gap-2 sm:gap-3";
+
 function DuesTableView({ store, isSuperAdmin }: { store: any; isSuperAdmin?: boolean }) {
   type SortKey = "player" | "amount" | "type";
   type SortDir = "asc" | "desc";
@@ -747,17 +657,11 @@ function DuesTableView({ store, isSuperAdmin }: { store: any; isSuperAdmin?: boo
           if (!m || !isMatchBillable(m)) return;
           const matchLabel = `vs ${m.opponent || "Match"} (${formatDate(m.date)})`;
           const exempted = store.otherFees.some(
-            (f: any) => f.playerId === p.id && f.title?.startsWith("Late Fee Exemption:") && f.title?.includes(m.id) && f.status !== "Cancelled",
+            (f: any) => f.playerId === p.id && isLateFeeExemption(f, m.id),
           );
           if (exempted) return;
           const alreadyRecorded = store.otherFees.some(
-            (f: any) =>
-              f.playerId === p.id &&
-              f.status !== "Cancelled" &&
-              (
-                (f.title?.startsWith("Late Fee") && (f.title?.includes(m.id) || f.title?.includes(matchLabel) || f.comment?.includes(m.id))) ||
-                (f.templateId && f.templateId.includes(`latefee_${m.id}`))
-              ),
+            (f: any) => f.playerId === p.id && isRecordedLateFee(f, m.id, matchLabel),
           );
           if (alreadyRecorded) return;
           const fees = computeLateFees(m.date, m.id, p.id, matchLabel);
@@ -833,11 +737,11 @@ function DuesTableView({ store, isSuperAdmin }: { store: any; isSuperAdmin?: boo
       </div>
 
       <div className="bg-surface rounded-xl border border-border overflow-hidden">
-        <div className="grid grid-cols-[1fr_auto_1fr_auto] sm:grid-cols-[1fr_100px_1fr_auto] gap-2 px-4 py-3 bg-surface-hover border-b border-border items-center">
+        <div data-testid="dues-table-header" className={`${DUES_TABLE_COLS} px-3 sm:px-4 py-3 bg-surface-hover border-b border-border items-center`}>
           <SortHeader label="Player" sKey="player" />
-          <SortHeader label="Amount" sKey="amount" />
+          <div className="flex justify-end"><SortHeader label="Amount" sKey="amount" /></div>
           <SortHeader label="Description" sKey="type" />
-          <span className="text-[10px] font-bold uppercase tracking-widest text-text-secondary">Action</span>
+          <span className="text-right text-[10px] font-bold uppercase tracking-widest text-text-secondary">Action</span>
         </div>
 
         {filtered.length === 0 ? (
@@ -849,21 +753,22 @@ function DuesTableView({ store, isSuperAdmin }: { store: any; isSuperAdmin?: boo
             {filtered.map((d) => (
               <div
                 key={d.uid}
-                className="grid grid-cols-[1fr_auto_1fr_auto] sm:grid-cols-[1fr_100px_1fr_auto] gap-2 px-4 py-3 items-center hover:bg-surface-hover transition"
+                data-testid="dues-table-row"
+                className={`${DUES_TABLE_COLS} px-3 sm:px-4 py-3 items-center hover:bg-surface-hover transition`}
               >
-                <span className="text-sm font-semibold text-text-primary truncate">{d.playerName}</span>
-                <span className="text-sm font-mono text-rose-400">₹{d.amount}</span>
+                <span className="min-w-0 text-sm font-semibold text-text-primary truncate" title={d.playerName}>{d.playerName}</span>
+                <span className="text-right text-sm font-mono tabular-nums text-rose-700">₹{d.amount}</span>
                 <div className="min-w-0">
-                  <span className="text-sm text-text-secondary truncate block">{d.desc}</span>
-                  <span className={`text-[9px] font-bold uppercase tracking-widest ${d.isLateFee ? "text-orange-400" : d.type === "match" ? "text-blue-400" : "text-amber-400"}`}>
+                  <span className="text-xs sm:text-sm text-text-secondary truncate block" title={d.desc}>{d.desc}</span>
+                  <span className={`text-[9px] font-bold uppercase tracking-widest ${d.isLateFee ? "text-orange-700" : d.type === "match" ? "text-blue-700" : "text-amber-700"}`}>
                     {d.isLateFee ? "Late Fee" : d.type === "match" ? "Match Fee" : "Other Fee"}
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-1.5">
                   {d.isLateFee && d.isVirtual && isSuperAdmin && d.matchId && (
                     <button
                       onClick={() => setExemptModal({ playerId: d.playerId, playerName: d.playerName, matchId: d.matchId!, matchLabel: d.desc })}
-                      className="bg-amber-500/20 hover:bg-amber-500/30 text-amber-400 font-bold text-[9px] uppercase tracking-widest px-2 py-1.5 rounded-lg transition whitespace-nowrap"
+                      className="min-h-[32px] bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-800 font-bold text-[9px] uppercase tracking-widest px-2 py-1.5 rounded-lg transition whitespace-nowrap cursor-pointer"
                       title="Exempt this player from late fees for this match"
                     >
                       Exempt
@@ -871,7 +776,7 @@ function DuesTableView({ store, isSuperAdmin }: { store: any; isSuperAdmin?: boo
                   )}
                   <button
                     onClick={() => setPayModal(d)}
-                    className="bg-accent/20 hover:bg-accent/30 text-accent font-bold text-[10px] uppercase tracking-widest px-3 py-1.5 rounded-lg transition whitespace-nowrap"
+                    className="min-h-[32px] bg-accent/20 hover:bg-accent/30 text-accent font-bold text-[10px] uppercase tracking-widest px-2 sm:px-3 py-1.5 rounded-lg transition whitespace-nowrap cursor-pointer"
                   >
                     Mark Paid
                   </button>
@@ -923,6 +828,12 @@ function ExemptLateFeeModal({
   const [saving, setSaving] = useState(false);
 
   const handleExempt = async () => {
+    // One exemption per (player, match): never create a second record for the same pair.
+    if ((store.otherFees || []).some((f: any) => f.playerId === playerId && isLateFeeExemption(f, matchId))) {
+      toast(`${playerName} is already exempt from late fees for this match.`, "success");
+      onClose();
+      return;
+    }
     setSaving(true);
     try {
       await store.addOtherFee(playerId, {
@@ -961,7 +872,7 @@ function ExemptLateFeeModal({
         </div>
 
         <p className="text-xs text-text-muted">
-          This will permanently exempt this player from all late fee penalties for this match. This action can only be undone by a Super Admin.
+          This exempts only {playerName} from late fee penalties for this one match. Other matches and other players are not affected.
         </p>
 
         <div className="flex gap-3">

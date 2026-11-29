@@ -7,6 +7,7 @@
  * it provides views to mark availability and see match history.
  * It contains sub-components for assigning match outcomes and viewing venues.
  */
+import { isLateFeeExemption, isRecordedLateFee } from "@/lib/payment-decision";
 import { useStore } from "@/hooks/useStore";
 import { authedFetch } from "@/lib/authed-fetch";
 import { findDuplicateMatches } from "@/lib/match-duplicate";
@@ -2274,21 +2275,11 @@ export function MatchPayments({
     if (!isMatchBillable(match)) return [];
     if (myPayment.feeOverride === 0) return [];
     const exempted = store.otherFees.some(
-      (f: any) =>
-        f.playerId === myPayment.playerId &&
-        f.title?.startsWith("Late Fee Exemption:") &&
-        f.title?.includes(match.id) &&
-        f.status !== "Cancelled",
+      (f: any) => f.playerId === myPayment.playerId && isLateFeeExemption(f, match.id),
     );
     if (exempted) return [];
     const alreadyPersisted = store.otherFees.some(
-      (f: any) =>
-        f.playerId === myPayment.playerId &&
-        f.status !== "Cancelled" &&
-        (
-          (f.title?.startsWith("Late Fee") && (f.title?.includes(match.id) || f.title?.includes(matchLabel) || f.comment?.includes(match.id))) ||
-          (f.templateId && f.templateId.includes(`latefee_${match.id}`))
-        ),
+      (f: any) => f.playerId === myPayment.playerId && isRecordedLateFee(f, match.id, matchLabel),
     );
     if (alreadyPersisted) return [];
     return computeLateFees(match.date, match.id, myPayment.playerId, matchLabel);
@@ -2499,10 +2490,10 @@ export function MatchPayments({
     }
     await store.updatePaymentStatus(payment.id, "Paid", match.id, undefined, "manual", appUser?.name || "Admin");
     const exempted = store.otherFees.some(
-      (f: any) => f.playerId === payment.playerId && f.title?.startsWith("Late Fee Exemption:") && f.title?.includes(match.id) && f.status !== "Cancelled",
+      (f: any) => f.playerId === payment.playerId && isLateFeeExemption(f, match.id),
     );
     if (exempted) return;
-    const existingLateFee = store.otherFees.some((f: any) => f.playerId === payment.playerId && f.templateId === `latefee_${match.id}` && f.status !== "Cancelled");
+    const existingLateFee = store.otherFees.some((f: any) => f.playerId === payment.playerId && isRecordedLateFee(f, match.id));
     if (existingLateFee) return;
     const pLabel = `vs ${match.opponent || "Match"} (${formatDate(match.date)})`;
     for (const lf of computeLateFees(match.date, match.id, payment.playerId, pLabel)) {

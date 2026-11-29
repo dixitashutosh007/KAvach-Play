@@ -117,7 +117,14 @@ describe("B2: §15 classification", () => {
     assert.equal(lf([{ title: "Late Fee Exemption: m1", status: "Paid" }]).cls, "NOT_DUE");
     assert.equal(lf([{ templateId: "latefee_m1", status: "Cancelled" }]).cls, "PAYABLE");
     assert.equal(lf([], null).cls, "MISSING");
-    assert.equal(isRecordedLateFee({ templateId: "latefee_m10" }, "m1"), true, "substring rule kept identical to the UI");
+    // Exact per-match identity (shared by the UI and the server): m1 never matches m10/m12.
+    assert.equal(isRecordedLateFee({ templateId: "latefee_m10" }, "m1"), false, "no substring match on templateId");
+    assert.equal(isRecordedLateFee({ templateId: "latefee_m1" }, "m1"), true);
+    assert.equal(isRecordedLateFee({ templateId: "latefee_m1_2" }, "m1"), true, "weekly late fee");
+    assert.equal(isRecordedLateFee({ title: "Late Fee: vs X (m12)" }, "m1"), false, "legacy title: whole-token match only");
+    assert.equal(isLateFeeExemption({ title: "Late Fee Exemption:m12", templateId: "latefee_exempt_m12" }, "m1"), false, "another match's exemption does not apply");
+    assert.equal(isLateFeeExemption({ templateId: "latefee_exempt_m1" }, "m1"), true);
+    assert.equal(lf([{ title: "Late Fee Exemption:m12", templateId: "latefee_exempt_m12" }]).cls, "PAYABLE");
     assert.equal(isLateFeeExemption({ title: "Late Fee Exemption: m1", status: "Cancelled" }, "m1"), false);
   });
 });

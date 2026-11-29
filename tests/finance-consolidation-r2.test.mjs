@@ -92,7 +92,7 @@ test("Finance workspace has 7 consolidated sections and DuesAndRemindersTab dele
 
   const duesSrc = fs.readFileSync(path.join(root, "components/DuesAndRemindersTab.tsx"), "utf8");
   assert.doesNotMatch(duesSrc, /handleSaveRemindersConfig/);
-  assert.match(duesSrc, /finance-email-templates-shortcut/);
+  assert.doesNotMatch(duesSrc, /finance-email-templates-shortcut/); // templates are edited in Settings only
 });
 
 test("Release 2.1: desktop expandable details, complete player profile history, match-specific reminder, and Club Admin Finance denial", () => {

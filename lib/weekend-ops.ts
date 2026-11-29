@@ -326,6 +326,13 @@ export const POTW_MESSAGE_MAX_CHARS = 120;
 export const POTW_MESSAGE_MAX_LINES = 4;
 export const POTW_BANNER_DAYS = 7;
 
+/**
+ * "No Player of the Weekend" decisions: potwDecisions/{weekendId} (server-written only; no
+ * client rules). A decided weekend counts as handled for the prompt, the history list and the
+ * Action Centre, and creates no badge, banner announcement or notification.
+ */
+export const POTW_DECISIONS_COLLECTION = "potwDecisions";
+
 /** Deterministic ids: one badge, one banner post, one notification per weekend. */
 export const potwIds = (weekendId: string) => ({
   badge: `potw_${weekendId}`,

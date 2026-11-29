@@ -514,4 +514,62 @@ describe("Weekend match operations — routes on the emulator", { skip }, () => 
       assert.equal((await audits(id)).length, 1);
     }
   });
+  it("WO-21 No Player of the Weekend: recorded once, audited, no badge / announcement / notification; prompt and Action Centre treat it as done; a later award replaces it", async () => {
+    for (const c of ["badges", "posts", "notifications", "potwDecisions"]) await db.recursiveDelete(db.collection(c));
+    await seedMatch({ date: WEEKEND, result: "KAvach Won" });
+    const body = { weekendId: WEEKEND, noAward: true };
+    // Same authority as awarding: Club / Super Admin only.
+    for (const who of [PL, FA, MA]) assert.equal((await call(potw.POST, { ...who, now: MON_0900, body })).status, 403, who.roles || "player");
+    assert.equal((await call(prompts.GET, { ...CA, now: MON_0900 })).json.pending.potw, 1);
+
+    const r = await call(potw.POST, { ...CA, now: MON_0900, body });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.deepEqual(r.json.noAward, { weekendId: WEEKEND, alreadyDecided: false });
+    const decision = (await db.doc(`potwDecisions/${WEEKEND}`).get()).data();
+    assert.equal(decision.decision, "no_award");
+    assert.equal(decision.decidedBy, "u_club_admin");
+    assert.ok(decision.decidedAt);
+    for (const path of [`badges/potw_${WEEKEND}`, `posts/potw_${WEEKEND}`, `notifications/potw_${WEEKEND}`]) {
+      assert.equal((await db.doc(path).get()).exists, false, `${path} must not be created`);
+    }
+    // Earlier tests in this file audit awards on the same weekend id; look at this decision only.
+    const noAwardAudits = async () => (await audits(`potw_${WEEKEND}`)).filter((a) => a.summary.startsWith("No Player of the Weekend"));
+    let log = await noAwardAudits();
+    assert.equal(log.length, 1);
+    assert.match(log[0].summary, /^No Player of the Weekend for .* — decided by .*\. No badge, announcement or notification\.$/);
+
+    // Idempotent retry: no second record or audit.
+    const again = await call(potw.POST, { ...SA, now: MON_0900, body });
+    assert.equal(again.status, 200);
+    assert.equal(again.json.noAward.alreadyDecided, true);
+    assert.equal((await noAwardAudits()).length, 1);
+
+    // Prompt and history treat the weekend as handled.
+    const p = await call(prompts.GET, { ...CA, now: MON_0900 });
+    assert.equal(p.json.pending.potw, 0);
+    assert.equal(p.json.potw.awarded, null);
+    assert.ok(p.json.potw.noAward);
+    const h = await call(prompts.GET, { ...CA, now: SAT_NEXT, query: "?view=history" });
+    assert.ok(!(h.json.potw?.items || []).some((w) => w.weekendId === WEEKEND), "not listed as pending in history");
+
+    // Action Centre: the weekly POTW task counts as completed.
+    const { getActionCentreState } = await import("../lib/action-centre-server.ts");
+    const ac = await getActionCentreState(db, "u_club_admin", ist("2026-11-23", "20:00"));
+    const task = [ac.currentWeek, ...(ac.history || [])].flatMap((w) => w.actions).find((a) => a.id === "add_potw");
+    assert.equal(task?.completed, true);
+
+    // A later award replaces the decision in the same transaction.
+    const pid = await seedPlayer();
+    const award = await call(potw.POST, { ...CA, now: MON_0900, body: { weekendId: WEEKEND, playerId: pid } });
+    assert.equal(award.status, 200, JSON.stringify(award.json));
+    assert.equal((await db.doc(`potwDecisions/${WEEKEND}`).get()).exists, false);
+    assert.equal((await db.doc(`badges/potw_${WEEKEND}`).get()).exists, true);
+    log = await audits(`potw_${WEEKEND}`);
+    assert.ok(log.some((a) => /Replaces the earlier "No Player of the Weekend" decision\./.test(a.summary)));
+
+    // Once awarded, "no award" is refused.
+    const refused = await call(potw.POST, { ...CA, now: MON_0900, body });
+    assert.equal(refused.status, 409);
+    assert.equal(refused.json.alreadyAwarded, true);
+  });
 });

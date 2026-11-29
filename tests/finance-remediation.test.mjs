@@ -178,11 +178,15 @@ test("F3: reminder authorization enforces action=due_reminder and server-side du
   assert.match(waRoute, /isDueReminder = body\?\.action === "due_reminder"/);
 
   const duesTab = fs.readFileSync(path.join(root, "components/DuesAndRemindersTab.tsx"), "utf8");
-  // Individual & bulk reminders both supply action: "due_reminder" and playerId
+  // Every reminder send (bulk WhatsApp, per-player WhatsApp, per-player email) supplies
+  // action: "due_reminder" and playerId. Bulk email reminders were removed (2026-11-29).
+  const sendCalls = duesTab.match(/authedFetch\("\/api\/(?:email|whatsapp)\/send"/g) || [];
   const dueReminderMatches = duesTab.match(/action:\s*"due_reminder"/g) || [];
-  assert.equal(dueReminderMatches.length, 4);
   const playerIdMatches = duesTab.match(/playerId:\s*(?:data|item)\.player\.id/g) || [];
-  assert.equal(playerIdMatches.length, 4);
+  assert.equal(sendCalls.length, 3);
+  assert.equal(dueReminderMatches.length, sendCalls.length);
+  assert.equal(playerIdMatches.length, sendCalls.length);
+  assert.doesNotMatch(duesTab, /Email Remind All/);
 });
 
 test("F5: Finance navigation consolidation, Settings shortcut, and D-22 role isolation", () => {
@@ -194,11 +198,12 @@ test("F5: Finance navigation consolidation, Settings shortcut, and D-22 role iso
   const duesTab = fs.readFileSync(path.join(root, "components/DuesAndRemindersTab.tsx"), "utf8");
   // Duplicate email_template subtab removed from Finance
   assert.doesNotMatch(duesTab, /key:\s*"email_template"/);
-  // Settings shortcut is gated on isSuperAdmin
-  assert.match(duesTab, /isSuperAdmin && onNavigateToSettings/);
+  // Email configuration lives only in Settings: Finance shows no Settings / Email Templates link.
+  assert.doesNotMatch(duesTab, /onNavigateToSettings|Email Templates \(Settings\)/);
+  assert.doesNotMatch(financeTab, /onNavigateToSettings|Settings → Email Settings/);
 
   const pageSrc = fs.readFileSync(path.join(root, "app/page.tsx"), "utf8");
-  assert.match(pageSrc, /onNavigateToSettings=\{isSuperAdmin \? \(\) => setActiveTab\("settings"\) : undefined\}/);
+  assert.doesNotMatch(pageSrc, /onNavigateToSettings/);
   assert.match(pageSrc, /activeTab === "settings" && \(\s*isSuperAdmin \?/);
 });
 

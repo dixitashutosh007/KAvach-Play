@@ -32,6 +32,7 @@ import { formatMatchCardDate } from "@/lib/match-card-format";
 import { formatMatchDisplayTime } from "@/lib/personal-match-payment";
 import { PotwSlideBody } from "@/components/home/CampaignHeroBanner";
 import { useToast } from "@/components/ui/Toast";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 
 type MatchSummary = {
   id: string;
@@ -50,7 +51,7 @@ type PromptsResponse = {
   now: number;
   mode: "testing" | "recurring";
   results?: { items: MatchSummary[]; exceptions: { id: string; reason: string }[] };
-  potw?: { weekendId: string; label: string; closesAt: number; awarded: { playerId: string; playerName: string } | null; matches: MatchSummary[] } | null;
+  potw?: { weekendId: string; label: string; closesAt: number; awarded: { playerId: string; playerName: string } | null; noAward?: { decidedByName: string } | null; matches: MatchSummary[] } | null;
   fees?: { from: string; to: string; items: MatchSummary[] };
   pending: { results: number; potw: number; fees: number };
 };
@@ -247,7 +248,7 @@ export function WeekendPrompts({ uid, isAdmin, active, activeTab, players, groun
           }}
         />
       )}
-      {open === "potw" && data.potw && !data.potw.awarded && (
+      {open === "potw" && data.potw && !data.potw.awarded && !data.potw.noAward && (
         <PotwModal
           weekends={[{ weekendId: data.potw.weekendId, label: data.potw.label, matches: data.potw.matches }]}
           source="prompt"
@@ -255,7 +256,7 @@ export function WeekendPrompts({ uid, isAdmin, active, activeTab, players, groun
           onClose={close}
           onSaved={(weekendId, name) => {
             afterSave("potw", [weekendId]);
-            toast(`Player of the Weekend awarded to ${name}`, "success");
+            toast(name === null ? "Recorded: no Player of the Weekend this week" : `Player of the Weekend awarded to ${name}`, "success");
           }}
         />
       )}
@@ -581,9 +582,11 @@ function PotwModal({
   source: "prompt" | "history";
   players: Player[];
   onClose: () => void;
-  onSaved: (weekendId: string, playerName: string) => void;
+  /** playerName null = "No Player of the Weekend" was recorded. */
+  onSaved: (weekendId: string, playerName: string | null) => void;
 }) {
   const { saving, run } = useSubmit();
+  const { confirm: confirmAction } = useConfirm();
   const [rows] = useState(weekends);
   const [weekendId, setWeekendId] = useState(source === "prompt" ? weekends[0]?.weekendId ?? "" : "");
   const [awarded, setAwarded] = useState<Record<string, string>>({});
@@ -627,6 +630,40 @@ function PotwModal({
       setError(r.json?.error || "Could not grant the award. Your choice is kept — Retry.");
     });
 
+  // "No Player of the Weekend": a recorded decision with no badge, Club announcement or
+  // notification (POST { noAward: true }). The prompt then stops asking for this weekend.
+  const recordNoAward = async () => {
+    if (!weekend) return setError("Choose a weekend.");
+    const ok = await confirmAction({
+      title: "No Player of the Weekend?",
+      message: `Record that there is no Player of the Weekend for ${weekend.label}? No badge, Club announcement or notification will be created.`,
+      confirmLabel: "Yes, no award",
+    });
+    if (!ok) return;
+    await run(async () => {
+      setError(null);
+      let r;
+      try {
+        r = await postJson("/api/admin/player-of-weekend", { weekendId: weekend.weekendId, noAward: true, source });
+      } catch {
+        return setError("Could not reach the server. Nothing was recorded — Retry.");
+      }
+      if (r.ok) {
+        onSaved(weekend.weekendId, null);
+        if (source === "prompt") return onClose();
+        setAwarded((a) => ({ ...a, [weekend.weekendId]: "No Player of the Weekend" }));
+        setWeekendId("");
+        return;
+      }
+      if (r.json?.alreadyAwarded) {
+        onSaved(weekend.weekendId, r.json?.award?.playerName || "another player");
+        if (source === "prompt") return onClose();
+        return;
+      }
+      setError(r.json?.error || "Could not record the decision. Retry.");
+    });
+  };
+
   const visibleWeekends = rows.filter((w) => month === "all" || monthKey(w.weekendId) === month);
   const pendingCount = rows.filter((w) => !awarded[w.weekendId]).length;
 
@@ -639,7 +676,16 @@ function PotwModal({
       footer={
         <>
           <button type="button" className={SECONDARY} onClick={onClose} data-testid="weekend-potw-skip">
-            {source === "history" ? "Close" : "Skip"}
+            {source === "history" ? "Close" : "Later"}
+          </button>
+          <button
+            type="button"
+            className={SECONDARY}
+            onClick={recordNoAward}
+            disabled={saving || !weekend}
+            data-testid="weekend-potw-none"
+          >
+            No Player of the Week
           </button>
           <SubmitButton
             saving={saving}

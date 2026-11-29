@@ -150,22 +150,45 @@ export function classifyMerchShop(input: { key: string; path: string; snapshotPa
 // ── Late fees: interim guard (§18) until B3 introduces the weekly identity ──
 
 /** Same predicate the Finance and Dues screens use to treat a match's late fee as recorded. */
-export function isRecordedLateFee(fee: any, matchId: string): boolean {
-  if (!fee || fee.status === "Cancelled") return false;
+const escapeRegExp = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** `id` appears in `text` as a whole token (not as part of a longer id such as m1 inside m12). */
+const containsIdToken = (text: string, id: string) =>
+  new RegExp(`(^|[^A-Za-z0-9_-])${escapeRegExp(id)}($|[^A-Za-z0-9_-])`).test(text);
+
+/**
+ * A late fee already recorded for THIS match (the caller scopes it to one player's fees).
+ * Exact identity: templateId latefee_<matchId> or latefee_<matchId>_<week>. Legacy records with
+ * no templateId fall back to the match id as a whole token, or the exact match label, in the
+ * title / comment. Never matched by substring, so match m1 does not see match m12's fee.
+ */
+export function isRecordedLateFee(fee: any, matchId: string, matchLabel?: string): boolean {
+  if (!fee || fee.status === "Cancelled" || !matchId) return false;
   const title = typeof fee.title === "string" ? fee.title : "";
   const comment = typeof fee.comment === "string" ? fee.comment : "";
   const templateId = typeof fee.templateId === "string" ? fee.templateId : "";
-  if (title.startsWith("Late Fee Exemption:")) return false;
+  if (title.startsWith("Late Fee Exemption:") || templateId.startsWith("latefee_exempt_")) return false;
+  if (templateId) return new RegExp(`^latefee_${escapeRegExp(matchId)}(_\\d+)?$`).test(templateId);
+  if (!title.startsWith("Late Fee")) return false;
   return (
-    (title.startsWith("Late Fee") && (title.includes(matchId) || comment.includes(matchId))) ||
-    templateId.includes(`latefee_${matchId}`)
+    containsIdToken(title, matchId) ||
+    containsIdToken(comment, matchId) ||
+    (!!matchLabel && title.endsWith(`: ${matchLabel}`))
   );
 }
 
+/**
+ * A late-fee exemption for exactly this match (the caller scopes it to one player's fees):
+ * templateId latefee_exempt_<matchId> or title "Late Fee Exemption:<matchId>". Cancelled
+ * exemptions do not count, so cancelling one never affects any other match or player.
+ */
 export function isLateFeeExemption(fee: any, matchId: string): boolean {
-  if (!fee || fee.status === "Cancelled") return false;
-  const title = typeof fee.title === "string" ? fee.title : "";
-  return title.startsWith("Late Fee Exemption:") && title.includes(matchId);
+  if (!fee || fee.status === "Cancelled" || !matchId) return false;
+  const title = typeof fee.title === "string" ? fee.title.trim() : "";
+  const templateId = typeof fee.templateId === "string" ? fee.templateId : "";
+  return (
+    templateId === `latefee_exempt_${matchId}` ||
+    new RegExp(`^Late Fee Exemption:\\s*${escapeRegExp(matchId)}$`).test(title)
+  );
 }
 
 /**

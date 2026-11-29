@@ -6,6 +6,7 @@
  * create new fee templates, and assign individual fees. Players use this tab
  * to view their outstanding dues and mark them as paid.
  */
+import { isLateFeeExemption, isRecordedLateFee } from "@/lib/payment-decision";
 import { authedFetch } from "@/lib/authed-fetch";
 import { isMatchBillable } from "@/lib/matchBillable";
 import {
@@ -50,14 +51,12 @@ export function FinanceTab({
   isFinanceAdmin,
   isSuperAdmin,
   defaultAction,
-  onNavigateToSettings,
 }: {
   store: ReturnType<typeof useStore>;
   persona: "admin" | "player";
   isFinanceAdmin?: boolean;
   isSuperAdmin?: boolean;
   defaultAction?: string | null;
-  onNavigateToSettings?: () => void;
 }) {
   const { user } = useAuth();
 
@@ -67,7 +66,6 @@ export function FinanceTab({
         store={store}
         defaultAction={defaultAction}
         isSuperAdmin={isSuperAdmin}
-        onNavigateToSettings={onNavigateToSettings}
       />
     );
   } else {
@@ -183,23 +181,13 @@ export function PlayerFinanceView({
     if (!match || !isMatchBillable(match)) return;
     const matchLabel = `vs ${match.opponent || "Match"} (${formatDate(match.date)})`;
     const exempted = store.otherFees.some(
-      (f: any) =>
-        f.playerId === p.playerId &&
-        f.title?.startsWith("Late Fee Exemption:") &&
-        f.title?.includes(match.id) &&
-        f.status !== "Cancelled",
+      (f: any) => f.playerId === p.playerId && isLateFeeExemption(f, match.id),
     );
     if (exempted) return;
 
     // FIN-007: Do not re-levy or duplicate automatic late fees if already recorded in otherFees
     const alreadyRecorded = store.otherFees.some(
-      (f: any) =>
-        f.playerId === p.playerId &&
-        f.status !== "Cancelled" &&
-        (
-          (f.title?.startsWith("Late Fee") && (f.title?.includes(match.id) || f.title?.includes(matchLabel) || f.comment?.includes(match.id))) ||
-          (f.templateId && f.templateId.includes(`latefee_${match.id}`))
-        ),
+      (f: any) => f.playerId === p.playerId && isRecordedLateFee(f, match.id, matchLabel),
     );
     if (alreadyRecorded) return;
 
@@ -1092,12 +1080,10 @@ function AdminFinanceView({
   store,
   defaultAction,
   isSuperAdmin,
-  onNavigateToSettings,
 }: {
   store: ReturnType<typeof useStore>;
   defaultAction?: string | null;
   isSuperAdmin?: boolean;
-  onNavigateToSettings?: () => void;
 }) {
   const { toast } = useToast();
   const { confirm: confirmAction } = useConfirm();
@@ -1351,15 +1337,6 @@ function AdminFinanceView({
                   Authoritative club totals across {collectedMatches.length} match{collectedMatches.length === 1 ? "" : "es"}
                 </p>
               </div>
-              {isSuperAdmin && onNavigateToSettings && (
-                <button
-                  type="button"
-                  onClick={onNavigateToSettings}
-                  className="text-xs font-bold text-[#A30F2D] hover:underline cursor-pointer"
-                >
-                  Settings → Email Settings
-                </button>
-              )}
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -2097,7 +2074,6 @@ function AdminFinanceView({
             store={store}
             isFinanceAdmin={true}
             isSuperAdmin={isSuperAdmin}
-            onNavigateToSettings={onNavigateToSettings}
           />
         </div>
       )}

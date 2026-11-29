@@ -28,6 +28,7 @@ import {
   potwHistory,
   potwHistoryFrom,
   potwIds,
+  POTW_DECISIONS_COLLECTION,
   potwWindow,
   resultsHistory,
   resultsPrompt,
@@ -68,10 +69,11 @@ export async function GET(req: Request) {
   try {
     if (view === "history") {
       // Full read of matches (and award ids) — only when an admin opens Match Center.
-      const [snap, badgeSnap, postSnap] = await Promise.all([
+      const [snap, badgeSnap, postSnap, decisionSnap] = await Promise.all([
         db.collection("matches").get(),
         canPotw ? db.collection("badges").where("badgeType", "==", POTW_BADGE_TYPE).get() : Promise.resolve(null),
         canPotw ? db.collection("posts").where("kind", "==", "potw").get() : Promise.resolve(null),
+        canPotw ? db.collection(POTW_DECISIONS_COLLECTION).get() : Promise.resolve(null),
       ]);
       const all = snap.docs.map((d) => ({ ...(d.data() as any), id: d.id })) as MatchLike[];
       const out: Record<string, unknown> = { now, mode };
@@ -87,6 +89,8 @@ export async function GET(req: Request) {
         const awarded = new Set<string>();
         badgeSnap!.docs.forEach((d) => d.data()?.weekendId && awarded.add(String(d.data().weekendId)));
         postSnap!.docs.forEach((d) => d.data()?.potw?.weekendId && awarded.add(String(d.data().potw.weekendId)));
+        // "No Player of the Weekend" decisions are handled weekends too.
+        decisionSnap!.docs.forEach((d) => awarded.add(d.id));
         const from = potwHistoryFrom();
         const w = potwHistory(all, awarded, now, from);
         out.potw = { count: w.length, from, items: w.map((x) => ({ weekendId: x.weekendId, label: x.label, matches: x.matches.map(summary) })) };
@@ -114,7 +118,11 @@ export async function GET(req: Request) {
         // Awarded if either the badge or the banner post exists (the award route
         // creates both together and refuses to recreate either).
         const ids = potwIds(w.weekendId);
-        const [badgeSnap, postSnap] = await Promise.all([db.collection("badges").doc(ids.badge).get(), db.collection("posts").doc(ids.post).get()]);
+        const [badgeSnap, postSnap, decisionSnap] = await Promise.all([
+          db.collection("badges").doc(ids.badge).get(),
+          db.collection("posts").doc(ids.post).get(),
+          db.collection(POTW_DECISIONS_COLLECTION).doc(w.weekendId).get(),
+        ]);
         const awarded = badgeSnap.exists ? badgeSnap : postSnap;
         const awardedData = badgeSnap.exists ? badgeSnap.data() : postSnap.data()?.potw;
         const sunday = istDate(Date.parse(`${w.weekendId}T00:00:00+05:30`) + DAY);
@@ -124,9 +132,10 @@ export async function GET(req: Request) {
           label: weekendLabel(w.weekendId),
           closesAt: w.closesAt,
           awarded: awarded.exists ? { playerId: awardedData?.playerId ?? null, playerName: awardedData?.playerName ?? null } : null,
+          noAward: !awarded.exists && decisionSnap.exists ? { decidedByName: String(decisionSnap.data()?.decidedByName || "") } : null,
           matches: weekendMatches.map(summary),
         };
-        pending.potw = awarded.exists ? 0 : 1;
+        pending.potw = awarded.exists || decisionSnap.exists ? 0 : 1;
       } else {
         out.potw = null;
       }

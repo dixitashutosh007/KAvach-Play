@@ -6,7 +6,7 @@ import {
   evaluateWeeklyActionCentre,
   type ActionCentreId,
 } from "./action-centre.ts";
-import { POTW_BADGE_TYPE, istDate, weekendOpsMode } from "./weekend-ops.ts";
+import { POTW_BADGE_TYPE, POTW_DECISIONS_COLLECTION, istDate, weekendOpsMode } from "./weekend-ops.ts";
 import { actorNameFor, writeServerAudit } from "./server-audit.ts";
 
 const VALID_ACTION_IDS: ReadonlySet<string> = new Set([
@@ -33,11 +33,12 @@ export async function getActionCentreState(
   const DAY = 24 * 60 * 60 * 1000;
   const since = istDate(nowMs - 36 * DAY);
 
-  const [matchSnap, badgeSnap, postSnap, userSnap] = await Promise.all([
+  const [matchSnap, badgeSnap, postSnap, userSnap, decisionSnap] = await Promise.all([
     db.collection("matches").where("date", ">=", since).get(),
     db.collection("badges").where("badgeType", "==", POTW_BADGE_TYPE).get(),
     db.collection("posts").where("kind", "==", "potw").get(),
     db.collection("appUsers").doc(actorUid).get(),
+    db.collection(POTW_DECISIONS_COLLECTION).get(),
   ]);
 
   const matches = (matchSnap?.docs || []).map((d: any) => ({
@@ -70,6 +71,8 @@ export async function getActionCentreState(
     const wid = d.data()?.potw?.weekendId;
     if (wid) awardedWeekendIds.add(String(wid));
   }
+  // A recorded "No Player of the Weekend" decision completes the weekly POTW task too.
+  for (const d of decisionSnap?.docs || []) awardedWeekendIds.add(String(d.id));
 
   const { currentWeek, history } = evaluateWeeklyActionCentre({
     nowMs,

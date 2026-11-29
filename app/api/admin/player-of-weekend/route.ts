@@ -5,6 +5,10 @@
  * (Firestore rules `badges` create: isClubAdmin()). Players cannot reach it.
  *
  * Body: { weekendId, playerId, message?, source?: "prompt" | "history" }
+ *   or   { weekendId, noAward: true, source? } — record "No Player of the Weekend": a
+ *        potwDecisions/{weekendId} record + audit entry; no badge, no Club announcement,
+ *        no notification. Repeats are idempotent; refused if the weekend is already awarded.
+ *        A later award for that weekend replaces the decision (in the same transaction).
  *   prompt (default): weekendId must be the weekend whose award window is open
  *     now (Monday 08:00 → Friday 23:59 IST).
  *   history: an explicit Historical Data Completion decision for a past
@@ -28,6 +32,7 @@ import { actorNameFor, writeServerAudit } from "../../../../lib/server-audit.ts"
 import {
   isHistoricalPotwWeekend,
   POTW_BADGE_TYPE,
+  POTW_DECISIONS_COLLECTION,
   potwHistoryFrom,
   potwIds,
   potwWindow,
@@ -115,10 +120,11 @@ export async function POST(req: Request) {
 
   try {
     const historical = body?.source === "history";
-    if (!isSafeId(body?.playerId)) throw new RequestError(400, "Select a player.");
-    const msg = validatePotwMessage(body?.message);
+    const noAward = body?.noAward === true;
+    if (!noAward && !isSafeId(body?.playerId)) throw new RequestError(400, "Select a player.");
+    const msg = validatePotwMessage(noAward ? undefined : body?.message);
     if (!msg.ok) throw new RequestError(400, msg.error);
-    const playerId: string = body.playerId;
+    const playerId: string = noAward ? "" : body.playerId;
     let weekendId: string;
     if (historical) {
       weekendId = typeof body?.weekendId === "string" ? body.weekendId : "";
@@ -130,6 +136,55 @@ export async function POST(req: Request) {
       weekendId = window.weekendId;
     }
     const ids = potwIds(weekendId);
+    const decisionRef = db.collection(POTW_DECISIONS_COLLECTION).doc(weekendId);
+
+    if (noAward) {
+      if (historical) {
+        const sundayNA = new Date(Date.parse(`${weekendId}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+        const wmSnap = await db.collection("matches").where("date", ">=", weekendId).where("date", "<=", sundayNA).get();
+        const wm = wmSnap.docs.map((d) => ({ ...(d.data() as any), id: d.id })) as MatchLike[];
+        if (!isHistoricalPotwWeekend(weekendId, wm, now, potwHistoryFrom())) {
+          throw new RequestError(400, "This weekend is not open for a historical decision (no played match, too early, or the current weekend).");
+        }
+      }
+      const actorNameNA = await actorNameFor(db, guard.uid);
+      const label = weekendLabel(weekendId);
+      const decided = await db.runTransaction(async (tx) => {
+        const [badgeSnap, decisionSnap] = await Promise.all([tx.get(db.collection("badges").doc(ids.badge)), tx.get(decisionRef)]);
+        if (badgeSnap.exists) {
+          const b = badgeSnap.data() || {};
+          throw new RequestError(409, `Player of the Weekend has already been awarded to ${b.playerName || "a player"}.`, {
+            alreadyAwarded: true,
+            award: { playerId: b.playerId, playerName: b.playerName, weekendId },
+          });
+        }
+        if (decisionSnap.exists) return { weekendId, alreadyDecided: true };
+        tx.create(decisionRef, {
+          weekendId,
+          decision: "no_award",
+          ...(historical ? { historical: true } : {}),
+          decidedBy: guard.uid,
+          decidedByName: actorNameNA,
+          decidedAt: FieldValue.serverTimestamp(),
+        });
+        await writeServerAudit(
+          db,
+          {
+            actorId: guard.uid,
+            actorName: actorNameNA,
+            action: "created",
+            entity: "badge",
+            entityId: ids.badge,
+            entityLabel: `Player of the Weekend ${label}`,
+            changes: [{ field: "decision", newValue: "no_player_of_the_weekend" }],
+            summary: `No Player of the Weekend for ${label}${historical ? " (historical data completion)" : ""} — decided by ${actorNameNA}. No badge, announcement or notification.`,
+          },
+          tx,
+        );
+        return { weekendId, alreadyDecided: false };
+      });
+      return NextResponse.json({ ok: true, noAward: decided });
+    }
 
     // Independent reads in parallel: actor name, the linked login
     // (appUsers.playerId is the authoritative link; never assume uid == playerId)
@@ -153,7 +208,7 @@ export async function POST(req: Request) {
       const postRef = db.collection("posts").doc(ids.post);
       const notifRef = db.collection("notifications").doc(ids.notification);
       const playerRef = db.collection("players").doc(playerId);
-      const [badgeSnap, playerSnap] = await Promise.all([tx.get(badgeRef), tx.get(playerRef)]);
+      const [badgeSnap, playerSnap, decisionSnap] = await Promise.all([tx.get(badgeRef), tx.get(playerRef), tx.get(decisionRef)]);
       if (badgeSnap.exists) {
         const b = badgeSnap.data() || {};
         throw new RequestError(409, `Player of the Weekend has already been awarded to ${b.playerName || "a player"}.`, {
@@ -168,6 +223,8 @@ export async function POST(req: Request) {
       const photoURL = typeof player.photoURL === "string" && player.photoURL.startsWith("https://") ? player.photoURL.slice(0, 500) : "";
       const label = weekendLabel(weekendId);
 
+      // Awarding after a "No Player of the Weekend" decision replaces that decision.
+      if (decisionSnap.exists) tx.delete(decisionRef);
       tx.create(badgeRef, {
         playerId,
         playerName,
@@ -219,7 +276,7 @@ export async function POST(req: Request) {
             { field: "playerId", newValue: playerId },
             { field: "badgeType", newValue: POTW_BADGE_TYPE },
           ],
-          summary: `Player of the Weekend (${label}) awarded to ${playerName}${historical ? " (historical data completion; no banner)" : ""}.${recipientUid ? "" : " No linked login — no notification sent."}`,
+          summary: `Player of the Weekend (${label}) awarded to ${playerName}${historical ? " (historical data completion; no banner)" : ""}.${recipientUid ? "" : " No linked login — no notification sent."}${decisionSnap.exists ? " Replaces the earlier \"No Player of the Weekend\" decision." : ""}`,
         },
         tx,
       );
