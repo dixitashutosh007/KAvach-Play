@@ -5,12 +5,19 @@ import type { AdminSearchDataset, AdminSearchRoleContext } from "./admin-search.
 // cut sequential round trips (each page waits for the previous cursor).
 const PRODUCTION_PAGE_SIZE = 2000;
 const CACHE_TTL_MS = 30_000;
+/**
+ * A dataset older than CACHE_TTL_MS but younger than this is still answered from memory while
+ * ONE background reload refreshes it (stale-while-revalidate). Search results can therefore lag
+ * the database by up to this long; result links always open the live record.
+ */
+const CACHE_MAX_STALE_MS = 5 * 60_000;
 
 let testingPageSizeOverride: number | null = null;
 
 interface CacheEntry {
   dataset: AdminSearchDataset;
   expiresAt: number;
+  staleUntil: number;
 }
 
 const datasetCache = new Map<string, CacheEntry>();
@@ -52,7 +59,7 @@ export async function getOrLoadRoleScopedDataset(
   roles: AdminSearchRoleContext,
   loader: () => Promise<AdminSearchDataset>,
   bypassCache = false,
-): Promise<{ dataset: AdminSearchDataset; cacheHit: boolean }> {
+): Promise<{ dataset: AdminSearchDataset; cacheHit: boolean; stale?: boolean }> {
   const key = getRoleCacheKey(roles);
   const now = Date.now();
 
@@ -60,6 +67,11 @@ export async function getOrLoadRoleScopedDataset(
     const cached = datasetCache.get(key);
     if (cached && cached.expiresAt > now) {
       return { dataset: cached.dataset, cacheHit: true };
+    }
+    if (cached && cached.staleUntil > now) {
+      // Stale-while-revalidate: answer now, refresh once in the background.
+      if (!inFlightLoads.has(key)) startLoad(key, loader).catch(() => {});
+      return { dataset: cached.dataset, cacheHit: true, stale: true };
     }
 
     const pending = inFlightLoads.get(key);
@@ -69,9 +81,15 @@ export async function getOrLoadRoleScopedDataset(
     }
   }
 
+  const dataset = await startLoad(key, loader);
+  return { dataset, cacheHit: false };
+}
+
+function startLoad(key: string, loader: () => Promise<AdminSearchDataset>): Promise<AdminSearchDataset> {
   const loadPromise = loader()
     .then((dataset) => {
-      datasetCache.set(key, { dataset, expiresAt: Date.now() + CACHE_TTL_MS });
+      const at = Date.now();
+      datasetCache.set(key, { dataset, expiresAt: at + CACHE_TTL_MS, staleUntil: at + CACHE_MAX_STALE_MS });
       inFlightLoads.delete(key);
       return dataset;
     })
@@ -81,8 +99,7 @@ export async function getOrLoadRoleScopedDataset(
     });
 
   inFlightLoads.set(key, loadPromise);
-  const dataset = await loadPromise;
-  return { dataset, cacheHit: false };
+  return loadPromise;
 }
 
 /**
@@ -147,40 +164,40 @@ export async function fetchAllProjected(
 /**
  * Match-payment rows that are real fee records. Every match holds one payment row per eligible
  * player; most are "Not Playing" availability placeholders (no fee, no money). Scanning those
- * made Super / Finance Admin search read players × matches documents per cache miss (the 5–10 s
+ * made Super / Finance Admin search read players x matches documents per cache miss (the 5-10 s
  * latency). Only these statuses are searched as Finance & Dues results.
- * Index: collection-group single-field index on payments.status (firestore.indexes.json).
  */
 export const SEARCHABLE_PAYMENT_STATUSES = ["Paid", "Unpaid", "Waived", "Failed"] as const;
 
-let paymentIndexFallbackLogged = false;
+/** Parallel per-match queries in flight at once. */
+const PAYMENT_QUERY_CONCURRENCY = 25;
 
 /**
- * Real fee rows only (see SEARCHABLE_PAYMENT_STATUSES). If the collection-group index on
- * payments.status is not deployed yet (FAILED_PRECONDITION), falls back to the previous full
- * scan filtered in memory, so search keeps working (slowly) instead of failing.
+ * Real fee rows only, read match by match: `matches/{id}/payments where status in [...]` is served
+ * by Firestore's automatic single-field index, so (unlike a collection-group query) it needs no
+ * custom index deployment. Reads = fee rows (+1 per match whose query returns nothing).
  */
 export async function fetchSearchablePayments(
   db: FirebaseFirestore.Firestore,
   fields: readonly string[],
-) {
-  const extra = (doc: FirebaseFirestore.QueryDocumentSnapshot) => ({ matchId: doc.ref.parent.parent?.id || "" });
-  try {
-    return await fetchAllProjected(
-      db.collectionGroup("payments")
-        .where("status", "in", [...SEARCHABLE_PAYMENT_STATUSES])
-        .select(...fields),
-      { extra },
+  /** Ids of the matches to read, normally from the search dataset's own matches load (no extra reads). */
+  matchIdsSource: readonly string[] | Promise<readonly string[]>,
+): Promise<Array<Record<string, unknown> & { id: string }>> {
+  const matchIds = await matchIdsSource;
+  const out: Array<Record<string, unknown> & { id: string }> = [];
+  for (let i = 0; i < matchIds.length; i += PAYMENT_QUERY_CONCURRENCY) {
+    const chunk = matchIds.slice(i, i + PAYMENT_QUERY_CONCURRENCY);
+    const pages = await Promise.all(
+      chunk.map((matchId) =>
+        fetchAllProjected(
+          db.collection("matches").doc(matchId).collection("payments")
+            .where("status", "in", [...SEARCHABLE_PAYMENT_STATUSES])
+            .select(...fields),
+          { extra: () => ({ matchId }) },
+        ),
+      ),
     );
-  } catch (err) {
-    const code = (err as { code?: unknown })?.code;
-    if (code !== 9 && code !== "failed-precondition") throw err;
-    if (!paymentIndexFallbackLogged) {
-      paymentIndexFallbackLogged = true;
-      console.warn("[admin-search] payments.status collection-group index missing; using slow full scan. Deploy firestore.indexes.json.");
-    }
-    const rows = await fetchAllProjected(db.collectionGroup("payments").select(...fields), { extra });
-    const allowed = new Set<string>(SEARCHABLE_PAYMENT_STATUSES);
-    return rows.filter((r) => allowed.has(String(r.status ?? "")));
+    for (const rows of pages) out.push(...rows);
   }
+  return out;
 }

@@ -190,8 +190,10 @@ const FINANCE_ASSIGNMENT_SELECT = [
  *   are excluded at the Firestore `.select()` level.
  */
 export async function GET(req: Request) {
+  const requestStartedAt = Date.now();
   const guard = await requireRole(req, ["superAdmin", "clubAdmin", "financeAdmin"]);
   if (!guard.ok) return guard.response;
+  const authMs = Date.now() - requestStartedAt;
 
   const url = new URL(req.url);
   // ?warm=1 (sent when an admin opens search): same auth, role scoping and rate limit; loads the
@@ -251,6 +253,9 @@ export async function GET(req: Request) {
       async () => {
         const nextDataset: AdminSearchDataset = {};
         const tasks: Array<Promise<void>> = [];
+        // Match ids for the per-match payments read come from the matches load below.
+        let resolveMatchIds: (ids: string[]) => void = () => {};
+        const matchIdsPromise = new Promise<string[]>((resolve) => { resolveMatchIds = resolve; });
 
         if (permitted.has("players") || permitted.has("finance") || permitted.has("noShows") || permitted.has("studio")) {
           const fields = canSeeClub ? CLUB_PLAYER_SELECT : FINANCE_PLAYER_SELECT;
@@ -272,6 +277,7 @@ export async function GET(req: Request) {
           tasks.push(
             fetchAllProjected(db.collection("matches").select(...matchFields), { orderByDocId: true }).then((rows) => {
               nextDataset.matches = rows;
+              resolveMatchIds(rows.map((r) => r.id));
             }),
           );
           if (canSeeClub) {
@@ -355,7 +361,7 @@ export async function GET(req: Request) {
         if (canSeeFinance) {
           if (permitted.has("finance")) {
             tasks.push(
-              fetchSearchablePayments(db, FINANCE_PAYMENT_SELECT).then((rows) => {
+              fetchSearchablePayments(db, FINANCE_PAYMENT_SELECT, matchIdsPromise).then((rows) => {
                 nextDataset.matchPayments = rows;
               }),
             );
@@ -395,22 +401,35 @@ export async function GET(req: Request) {
     datasetPromise.catch(() => {});
 
     const rate = await ratePromise;
+    const rateMs = Date.now() - startedAt;
     if (!rate.allowed) {
       return NextResponse.json(
         { error: "Too many search requests. Please try again shortly." },
         { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } },
       );
     }
-    const { dataset, cacheHit } = await datasetPromise;
+    const { dataset, cacheHit, stale } = await datasetPromise;
+    const dataMs = Date.now() - startedAt;
+    // Timing breakdown (no data): visible as meta.timings and in the browser's Server-Timing view.
+    const timingsFor = (searchMs: number) => ({ authMs, rateMs, dataMs, searchMs, totalMs: Date.now() - requestStartedAt });
+    const serverTiming = (t: ReturnType<typeof timingsFor>) => ({
+      "Server-Timing": `auth;dur=${t.authMs}, ratelimit;dur=${t.rateMs}, data;dur=${t.dataMs};desc="${cacheHit ? (stale ? "stale" : "hit") : "miss"}", search;dur=${t.searchMs}, total;dur=${t.totalMs}`,
+    });
     if (warm) {
-      return NextResponse.json({ warmed: true, meta: { cacheHit, durationMs: Date.now() - startedAt } });
+      const t = timingsFor(0);
+      return NextResponse.json({ warmed: true, meta: { cacheHit, stale: !!stale, durationMs: Date.now() - startedAt, timings: t } }, { headers: serverTiming(t) });
     }
 
+    const searchStartedAt = Date.now();
     const results = executeAdminSearch(dataset, rawQuery, roles, perCategoryLimit);
-    return NextResponse.json({
-      ...results,
-      meta: { cacheHit, durationMs: Date.now() - startedAt },
-    });
+    const t = timingsFor(Date.now() - searchStartedAt);
+    return NextResponse.json(
+      {
+        ...results,
+        meta: { cacheHit, stale: !!stale, durationMs: Date.now() - startedAt, timings: t },
+      },
+      { headers: serverTiming(t) },
+    );
   } catch (err) {
     console.error("[admin-search] failed:", err);
     return NextResponse.json(

@@ -356,6 +356,8 @@ function createMockDb(queriedPaths, selectedFieldsByPath = {}, pagedDocsByPath =
       doc: (id) => ({
         id,
         path: `${name}/${id}`,
+        // Sub-collections (e.g. matches/{id}/payments) are tracked under their leaf name.
+        collection: (sub) => makeQuery(sub),
       }),
       get: async () => {
         queriedPaths.push(name);
