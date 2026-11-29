@@ -519,32 +519,17 @@ service cloud.firestore {
       allow delete: if isClubAdmin();
     }
 
+    // Badge awards and catches are written ONLY by /api/admin/badges and /api/admin/catches
+    // (Club / Super Admin, server-validated, uniqueness-checked and audited via the Admin SDK).
+    // Direct client writes would bypass that uniqueness and the audit trail.
     match /badges/{badgeId} {
       allow read: if isSignedIn();
-      allow create: if isClubAdmin()
-        && isValidId(badgeId)
-        && incoming().playerId is string
-        && incoming().badgeType is string
-        && incoming().awardedBy is string
-        && incoming().awardedAt == request.time
-        && incoming().redeemed == false
-        && exists(/databases/$(database)/documents/players/$(incoming().playerId));
-      allow update: if isClubAdmin()
-        && incoming().playerId == existing().playerId
-        && incoming().badgeType == existing().badgeType
-        && incoming().awardedBy == existing().awardedBy
-        && incoming().awardedAt == existing().awardedAt;
-      allow delete: if isClubAdmin();
+      allow write: if false;
     }
 
     match /catchLog/{entryId} {
       allow read: if isSignedIn();
-      allow create: if (isMatchAdmin() || isClubAdmin())
-        && incoming().playerId is string
-        && incoming().type is string
-        && incoming().count is int
-        && exists(/databases/$(database)/documents/players/$(incoming().playerId));
-      allow delete: if isClubAdmin();
+      allow write: if false;
     }
 
     match /posts/{postId} {
@@ -637,6 +622,14 @@ service cloud.firestore {
             && request.auth.uid == playerId
             && getUserData().get('playerId', null) == null
             && !exists(/databases/$(database)/documents/players/$(playerId))
+            // Self-registration creates a join REQUEST: it must await admin approval and may
+            // only carry profile fields (no approval status, membership, ID or lifecycle fields).
+            && incoming().get('inviteStatus', '') == 'Pending'
+            && incoming().keys().hasOnly([
+              'name', 'email', 'mobile', 'inviteStatus', 'createdAt', 'updatedAt', 'dob',
+              'locality', 'bloodGroup', 'emergencyContact', 'battingStyle', 'bowlingStyle',
+              'isWicketKeeper', 'chestSize', 'waistSize', 'jerseyNumber', 'jerseyName', 'photoURL'
+            ])
           )
         );
       allow update: if !incoming().diff(existing()).affectedKeys().hasAny(['authUid', 'mergedInto', 'mergeStatus', 'mergeJobId'])
@@ -732,6 +725,9 @@ service cloud.firestore {
               isSignedIn()
               && isSelf(existing().playerId)
               && (incoming().status == existing().status || (incoming().status in ['Unpaid', 'Not Playing'] && existing().status in ['Unpaid', 'Not Playing']))
+              // Once match finances are closed a player cannot change their own row's status
+              // (Unpaid → Not Playing would silently erase a settled match-fee obligation).
+              && (incoming().status == existing().status || !isFinanceClosedMatch(matchId))
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'availability',
                 'tacticalNote',

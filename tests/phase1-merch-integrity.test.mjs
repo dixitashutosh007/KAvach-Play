@@ -3,10 +3,26 @@ import assert from "node:assert/strict";
 import { derivePayableAmount } from "../lib/razorpay-order.ts";
 
 function makeFakeDb(collections) {
+  // Equality-only where().get(), enough for derivePayableAmount's paid-order lookup.
+  const query = (col, filters) => ({
+    where(field, op, value) {
+      assert.equal(op, "==");
+      return query(col, [...filters, [field, value]]);
+    },
+    async get() {
+      const docs = Object.entries(col)
+        .filter(([, d]) => filters.every(([f, v]) => d?.[f] === v))
+        .map(([id, d]) => ({ id, exists: true, data: () => d }));
+      return { empty: docs.length === 0, size: docs.length, docs };
+    },
+  });
   return {
     collection(name) {
       const col = collections[name] || {};
       return {
+        where(field, op, value) {
+          return query(col, []).where(field, op, value);
+        },
         doc(id) {
           return {
             async get() {

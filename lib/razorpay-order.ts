@@ -79,7 +79,11 @@ export function generateReservationKey(intentData: any, playerId: string): strin
     if (!planId) {
       throw new Error("planId is required for subscription reservation key.");
     }
-    const canonical = `sub:${playerId}:${planId}`;
+    // A paid reservation is never reacquired, so the key must identify ONE renewal period,
+    // not the (member, plan) pair forever. `renewalBasis` is set only by derivePayableAmount
+    // from server state (subject + current expiry); absent → legacy key (pre-existing reservations).
+    const basis = typeof intentData.renewalBasis === "string" && intentData.renewalBasis ? `:${intentData.renewalBasis}` : "";
+    const canonical = `sub:${playerId}:${planId}${basis}`;
     const hash = crypto.createHash("sha256").update(canonical).digest("hex").slice(0, 32);
     return `res_sub_${hash}`;
   }
@@ -89,7 +93,10 @@ export function generateReservationKey(intentData: any, playerId: string): strin
     if (!merchId) {
       throw new Error("merchId is required for merchandise reservation key.");
     }
-    const canonical = `merch:${merchId}:${playerId}`;
+    // Same reasoning as subscriptions: `purchaseSeq` (server-derived count of this player's paid
+    // orders for the item) gives each new purchase its own key; 0/absent keeps the legacy key.
+    const seq = Number.isInteger(intentData.purchaseSeq) && intentData.purchaseSeq > 0 ? `:${intentData.purchaseSeq}` : "";
+    const canonical = `merch:${merchId}:${playerId}${seq}`;
     const hash = crypto.createHash("sha256").update(canonical).digest("hex").slice(0, 32);
     return `res_merch_${hash}`;
   }
@@ -1893,7 +1900,10 @@ export async function derivePayableAmount(
       amount: planFee,
       verifiedIntent: {
         type: "subscription",
-        reservationKey: generateReservationKey(intentData, authUid),
+        reservationKey: generateReservationKey(
+          { type: "subscription", planId, renewalBasis: `${subject.kind}:${subject.id}:${basisExpiry}` },
+          authUid,
+        ),
         planId,
         userId: authUid,
         durationDays,
@@ -1958,11 +1968,21 @@ export async function derivePayableAmount(
       playerRecordName = undefined;
     }
 
+    // Paid orders already held by this player for this item (webhook-created mo_* orders carry the
+    // verified playerId). Concurrent checkouts see the same count and share one reservation; once
+    // a purchase is paid the count moves on, so a later purchase gets a fresh reservation.
+    const paidSnap = await db
+      .collection("merchOrders")
+      .where("playerId", "==", playerId)
+      .where("merchId", "==", merchId)
+      .get();
+    const purchaseSeq = paidSnap.docs.filter((d: any) => d.data()?.paymentStatus === "Paid").length;
+
     return {
       amount: calculatedPrice,
       verifiedIntent: {
         type: "merch_order",
-        reservationKey: generateReservationKey(intentData, playerId),
+        reservationKey: generateReservationKey({ type: "merch_order", merchId, purchaseSeq }, playerId),
         merchId,
         userId: authUid,
         // B1 (PX-1): allowlisted fields only. The client can never choose the order id or any

@@ -295,6 +295,20 @@ describe("B1: PX-1 merchandise order identity + FIN-004 (Firestore emulator)", {
     assert.equal(second.json.notes.intentId, first.json.intentId);
   });
 
+  it("B1-11b after a paid purchase the player can buy the same item again (fresh order, second Paid order)", async () => {
+    const { authUid, playerId, merchId } = await seedPlayerAndMerch();
+    const first = await createOrder(authUid, { type: "merch_order", merchId, orderPayload: shopPayload(playerId, merchId) });
+    assert.equal(first.status, 200);
+    assert.equal((await deliver(captured(first.json.intentId, first.json.id, `pay_${uid("P")}`, 65000))).json.outcome, "processed");
+    const second = await createOrder(authUid, { type: "merch_order", merchId, orderPayload: shopPayload(playerId, merchId) });
+    assert.equal(second.status, 200, `repeat purchase must not be blocked by the settled reservation: ${JSON.stringify(second.json)}`);
+    assert.notEqual(second.json.id, first.json.id);
+    assert.notEqual(second.json.intentId, first.json.intentId);
+    assert.equal((await deliver(captured(second.json.intentId, second.json.id, `pay_${uid("P")}`, 65000))).json.outcome, "processed");
+    const paid = await db.collection("merchOrders").where("playerId", "==", playerId).where("merchId", "==", merchId).get();
+    assert.equal(paid.docs.filter((d) => d.data().paymentStatus === "Paid").length, 2);
+  });
+
   it("B1-12 browser confirmation succeeds after a delayed webhook, reading only mo_{intentId}", async () => {
     const { intentId, order, pay } = await seedIntent({ playerId: "p12", merchId: "m12", price: 650 });
     const readIds = new Set();

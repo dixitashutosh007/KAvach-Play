@@ -117,7 +117,7 @@ describe("FIN-001: Real Firestore Emulator Integration Tests", { skip: skipReaso
       assert.ok(data.id.startsWith("order_delayed_"));
       assert.equal(data.amount, 60000);
 
-      const reservationKey = generateReservationKey({ type: "subscription", planId }, user);
+      const reservationKey = generateReservationKey({ type: "subscription", planId, renewalBasis: `account:${user}:NONE` }, user); // server key: renewal subject + current expiry (no membership yet)
       const snap = await db.collection("paymentReservations").doc(reservationKey).get();
       assert.equal(snap.data()?.status, "active", "Reservation must be activated with created order ID");
       assert.equal(snap.data()?.orderId, data.id);
@@ -827,7 +827,7 @@ describe("FIN-001: Real Firestore Emulator Integration Tests", { skip: skipReaso
         return origDocUpdate.apply(this, [dataOrField, ...rest]);
       };
 
-      const reservationKey = generateReservationKey({ type: "subscription", planId }, user);
+      const reservationKey = generateReservationKey({ type: "subscription", planId, renewalBasis: `player:${user}:2026-01-01` }, user); // server key: renewal subject (player keyed by uid) + current expiry
 
       // Step 1: Client calls actual order API route (creates intent, Razorpay order succeeds, but intentRef.update fails)
       const req1 = new Request("http://localhost:3000/api/razorpay/order", {
@@ -987,7 +987,7 @@ describe("FIN-001: Real Firestore Emulator Integration Tests", { skip: skipReaso
       durationDays: 365,
     });
 
-    const reservationKey = generateReservationKey({ type: "subscription", planId }, user);
+    const reservationKey = generateReservationKey({ type: "subscription", planId, renewalBasis: `account:${user}:NONE` }, user); // server key: renewal subject + current expiry (no membership yet)
     const receipt = generateAuthoritativeReceipt(reservationKey);
 
     // Initial attempt acquires reservation, but external call suffered an ambiguous timeout
@@ -1145,7 +1145,7 @@ describe("FIN-001: Real Firestore Emulator Integration Tests", { skip: skipReaso
       durationDays: 30,
     });
 
-    const reservationKey = generateReservationKey({ type: "subscription", planId }, user);
+    const reservationKey = generateReservationKey({ type: "subscription", planId, renewalBasis: `account:${user}:NONE` }, user); // server key: renewal subject + current expiry (no membership yet)
 
     // Initial request acquires reservation in status "reserving"
     const res1 = await acquirePaymentReservation(db, reservationKey, user, 600, "INR", 30000);

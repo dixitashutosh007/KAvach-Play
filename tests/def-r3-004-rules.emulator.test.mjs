@@ -319,9 +319,11 @@ describe("DEF-R3-004: Firestore Security Rules — Positive & Negative Tests", {
 
   // ── 5. /catchLog/{entryId} ─────────────────────────────────────────────────
   describe("/catchLog/{entryId}", () => {
-    it("allows Club Admin to create a valid catchLog entry for an existing player", async () => {
+    // Final audit 2026-11-28: catches are recorded only through /api/admin/catches (Club / Super
+    // Admin, validated and audited via the Admin SDK); direct client writes would skip the audit.
+    it("rejects even a valid direct Club Admin catchLog write (server API only)", async () => {
       const club = as("uid_club");
-      await assertSucceeds(
+      await assertFails(
         club.collection("catchLog").doc("catch_1").set({
           playerId: "p1",
           type: "Catches",

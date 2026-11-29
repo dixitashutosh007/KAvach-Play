@@ -456,9 +456,14 @@ describe("B2: duplicate settlement protection (Firestore emulator)", { skip }, (
     const m = await seedMember({ expiry });
     const planId = await seedPlan(1000, 30);
     const a = await orderRenewal(m.authUid, planId);
+    // Same period, second click / device: reuses the one active order (no second gateway order).
+    const again = await orderRenewal(m.authUid, planId);
+    assert.equal(again.order, a.order);
     await payRenewal(a);
-    await db.doc(`paymentReservations/${a.intent.reservationKey}`).delete(); // allow a fresh order for the next period
+    // No manual reservation cleanup: the paid reservation belongs to the settled period only, so
+    // the member can renew the SAME plan again for the next period.
     const b = await orderRenewal(m.authUid, planId);
+    assert.notEqual(b.intent.reservationKey, a.intent.reservationKey);
     assert.equal(b.intent.renewal.basisExpiry, addDays(expiry, 30));
     assert.equal((await payRenewal(b)).json.outcome, "processed");
     assert.equal((await data(`players/${m.playerId}`)).studioExpiryDate, addDays(expiry, 60));

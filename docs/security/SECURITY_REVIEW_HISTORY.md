@@ -88,3 +88,17 @@ The implementation agent (Antigravity) executed and reported the following resul
 
 ### 2.6 Accepted Residual Risks
 Tracked in [`docs/security/ACCEPTED_RISKS.md`](ACCEPTED_RISKS.md).
+
+---
+
+## 3. Final Security Audit — 2026-11-28 (base `223b5d009eace6e0c3bc3f0c07e4db10e54387c0`)
+
+Source-level audit of `mig-mov` by Claude Code (implementation and review by the same agent — not independent QA). Uncommitted working-tree corrections:
+
+| ID | Priority | Finding | Correction | Evidence |
+|---|---|---|---|---|
+| FA-SEC-01 | P0 | `next@15.0.0` is in range of the critical RSC "flight" unauthenticated RCE (fixed 15.0.5) and Image Optimizer RCE advisories (fixed in 15.5.x); a server compromise exposes the Firebase Admin and Razorpay secrets | `next` / `eslint-config-next` → `15.5.29`, `react` / `react-dom` → `19.0.9`; AR-02 closed | `npm audit`; build + suites re-run |
+| FA-FIN-01 | P1 | Studio renewal reservation key `sub:{uid}:{planId}` and Shop key `merch:{merchId}:{playerId}` never change, and a paid reservation is never reacquired, so a member's second renewal of the same plan, or a second purchase of the same item, is refused with 409 permanently (emulator test B2-S6 masked this by deleting the reservation) | Server-derived `renewalBasis` (subject + current expiry) and `purchaseSeq` (count of the player's Paid orders for the item) added to the keys (`lib/razorpay-order.ts`); same-period duplicates still share one order | `B2-S6`, `B1-11b` (fail on base, pass after) |
+| FA-FIN-02 | P1 | A player could set their own `Unpaid` row to `Not Playing` on a finance-closed match, silently erasing a settled match-fee obligation | Player self-update branch cannot change `status` on a finance-closed match (`firestore.rules`); Club/Finance Admin behaviour unchanged | `FA-01` rules tests |
+| FA-ID-01 | P2 | Self-registration could create `players/{uid}` with any fields, e.g. `inviteStatus: "Verified"` (self-approval), Studio membership, `kavachId`, `feePlanIds` | Self-create requires `inviteStatus == "Pending"` and a profile-field allowlist | `FA-02` rules tests |
+| FA-AUD-01 | P2 | Rules still allowed direct Club Admin client writes to `badges` / `catchLog`, bypassing the audited, uniqueness-checked `/api/admin/badges` and `/api/admin/catches` (the UI no longer uses direct writes) | `allow write: if false` on both | `FA-03`, updated `DEF-R3-004` catchLog case |

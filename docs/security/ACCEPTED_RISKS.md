@@ -20,7 +20,9 @@
 
 ---
 
-### AR-02: Pinned Framework Baseline (`next@15.0.0` and `react@19.0.0-rc`)
+### AR-02: Pinned Framework Baseline (`next@15.0.0` and `react@19.0.0-rc`) — CLOSED 2026-11-28
+
+> **Closed by the final security audit (2026-11-28).** The review trigger below was met: `next@15.0.0` is inside the range of the critical, actively exploited React Server Components "flight" deserialization RCE (fixed in `15.0.5`) and later Image Optimizer RCE advisories (fixed only in the `15.5.x` line). The framework was upgraded within the same major line to `next@15.5.29` / `eslint-config-next@15.5.29` with `react` / `react-dom` `19.0.9` (stable). `tsc --noEmit`, `npm run lint`, `npm run build`, functional and emulator suites were re-run on the upgraded baseline. The text below is kept as history.
 - **Risk Description:** The application runs on pinned `next: 15.0.0` and `react: 19.0.0-rc-65a56d0e-20241020` (`package.json`, Decision `D-11`).
 - **Severity:** **P2** (Hardening / Post-launch)
 - **Reason for Acceptance / Deferral:** Per owner decision `D-11`, upgrading Next.js/React mid-remediation risks peer-dependency breakage (`motion`, `react-dom`) and App Router behavioral regressions. Current build, strict TypeScript (`tsc --noEmit`), and test suites pass cleanly on this baseline.
