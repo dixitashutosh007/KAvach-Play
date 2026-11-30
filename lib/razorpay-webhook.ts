@@ -534,8 +534,11 @@ async function gatherObligations(
             const update: Record<string, any> = {
               status: "Paid", paymentMethod: "razorpay", razorpayPaymentId: details.paymentId,
               gatewayPaymentId: details.paymentId,
-              // Unchanged pre-B2 value: whole intent amount for a match intent, item amount in dues.
-              feeCollectedAmount: type === "match" ? Number(intent.amount || 0) : item.paise / 100,
+              // The MATCH FEE only. A late fee paid in the same checkout has its own Paid record
+              // (below), so it is not added here (it used to be: counted twice in the ledger).
+              feeCollectedAmount: type === "match"
+                ? Math.max(0, Number(intent.amount || 0) - (Array.isArray(intent.lateFeeItems) ? intent.lateFeeItems.reduce((s: number, l: any) => s + (Number(l?.amount) || 0), 0) : 0))
+                : item.paise / 100,
               updatedAt: now,
             };
             if (effective && original && effective !== original) {

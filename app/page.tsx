@@ -765,7 +765,10 @@ export default function Home() {
   }
 
   const clubName = store.appConfig?.clubName || "KAVACH CRICKET CLUB";
-  const logoUrl = store.appConfig?.logoUrl;
+  // Header mark: the transparent club logo from Settings when set, otherwise the bundled
+  // transparent KAvach logo (AppHeader's default). The primary logo (often on a solid
+  // background) stays the browser-tab icon only.
+  const logoUrl = store.appConfig?.logoTransparentUrl || undefined;
 
   const appUser = store.appUsers.find((u) => u.id === user.uid);
   const player = resolvePlayerForUser(store.players, user.uid, appUser);

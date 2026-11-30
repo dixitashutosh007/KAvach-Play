@@ -129,7 +129,9 @@ describe("FIN-002: Real Firestore Emulator Webhook Concurrency Integration Tests
     // Verify match payment is marked Paid
     const paymentSnap = await db.collection("matches").doc("m_race_1").collection("payments").doc("p_race_1").get();
     assert.equal(paymentSnap.data().status, "Paid");
-    assert.equal(paymentSnap.data().feeCollectedAmount, 500);
+    // Match fee only (₹500 checkout = ₹350 match fee + ₹150 late fee). The late fee has its own
+    // Paid record, so it is no longer also added to the match row (it was counted twice).
+    assert.equal(paymentSnap.data().feeCollectedAmount, 350);
 
     // Verify exactly one late fee record was written into otherFees (no race duplication)
     const feesSnap = await db.collection("players").doc("player_race_1").collection("otherFees").get();

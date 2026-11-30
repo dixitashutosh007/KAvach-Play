@@ -946,7 +946,7 @@ function MarkPaidModal({
             comment: "Auto-levied late fee penalty (admin marked paid)",
             templateId: `latefee_${due.matchId}`,
           });
-          if (feeId) await store.updateOtherFeeStatus(due.playerId, feeId, "Paid", "manual");
+          if (feeId) await store.updateOtherFeeStatus(due.playerId, feeId, "Paid", "manual", { method: selectedMethod });
         }
       } else if (due.type === "match" && due.matchId) {
         await store.updatePaymentStatus(
@@ -960,12 +960,18 @@ function MarkPaidModal({
           feeCollectedAmt,
           feeOffsetAmt,
         );
+        // Cash / direct deposit settles the MATCH FEE only. A late fee stays its own due
+        // (recorded on the server so it doesn't silently disappear with the match fee).
+        if (selectedMethod === "cash_collected" || selectedMethod === "deposited_directly") {
+          const lf = await store.recordLateFee(due.playerId, due.matchId);
+          if (lf?.recorded) toast(`Match fee recorded. Late fee ₹${lf.amount} is now a separate due.`, "info");
+        }
       } else {
-        await store.updateOtherFeeStatus(due.playerId, due.uid, "Paid", "manual");
+        await store.updateOtherFeeStatus(due.playerId, due.uid, "Paid", "manual", { method: selectedMethod });
       }
       onClose();
-    } catch {
-      toast("Failed to update payment status.", "error");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Failed to update payment status.", "error");
     } finally {
       setSaving(false);
     }

@@ -2496,25 +2496,19 @@ export function MatchPayments({
     });
   const paymentName = (p: MatchPayment) => p.guestName || store.players.find((x) => x.id === p.playerId)?.name || "Player";
 
-  /** Existing manual "mark paid" workflow (cash), including the automatic late fee. Finance/Super Admin only. */
+  /**
+   * Manual "mark paid (cash)" — Finance/Super Admin only. Settles the MATCH FEE only (#5): a late
+   * fee is never assumed collected; it is recorded on the server as its own unpaid due.
+   */
   const markPaidCash = async (payment: MatchPayment) => {
     if (!canOverrideFees) {
       throw new Error("Only Finance Admin or Super Admin can mark match payments as Paid.");
     }
     await store.updatePaymentStatus(payment.id, "Paid", match.id, undefined, "manual", appUser?.name || "Admin");
-    const exempted = store.otherFees.some(
-      (f: any) => f.playerId === payment.playerId && isLateFeeExemption(f, match.id),
-    );
-    if (exempted) return;
-    const existingLateFee = store.otherFees.some((f: any) => f.playerId === payment.playerId && isRecordedLateFee(f, match.id));
-    if (existingLateFee) return;
-    const pLabel = `vs ${match.opponent || "Match"} (${formatDate(match.date)})`;
-    for (const lf of computeLateFees(match.date, match.id, payment.playerId, pLabel)) {
-      const feeId = await store.addOtherFee(payment.playerId, { title: lf.label, amount: lf.amount, comment: "Auto-levied late fee penalty (admin marked paid)", templateId: `latefee_${match.id}` });
-      if (feeId) await store.updateOtherFeeStatus(payment.playerId, feeId, "Paid", "manual");
-    }
+    if (payment.guestName) return;
+    const lf = await store.recordLateFee(payment.playerId, match.id);
+    if (lf?.recorded) toast(`Match fee recorded. Late fee ₹${lf.amount} is now a separate due.`, "info");
   };
-
   const [bulkRemovingSquad, setBulkRemovingSquad] = useState(false);
   const [bulkAvailOpen, setBulkAvailOpen] = useState(false);
   const [bulkAvailSelectedIds, setBulkAvailSelectedIds] = useState<string[]>([]);

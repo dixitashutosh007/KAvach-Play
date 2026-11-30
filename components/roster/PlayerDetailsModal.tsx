@@ -23,6 +23,7 @@ import { formatPlayingInfo, formatWhatsAppHref } from "@/lib/club-roster";
 import { formatDate } from "@/lib/utils";
 import { useToast } from "@/components/ui/Toast";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
+import { OtherFeePaymentControls } from "@/components/finance/OtherFeePaymentControls";
 import type { MatchPayment, OtherFee, Player } from "@/lib/types";
 
 export function PlayerDetailsModal({
@@ -547,18 +548,11 @@ export function PlayerDetailsModal({
                           key={f.id}
                           className="flex items-center justify-between text-[#171C26] border-b border-border pb-1 last:border-0"
                         >
-                          <div className="flex items-center gap-2 truncate">
-                            {canViewFinance && (
-                              <input
-                                type="checkbox"
-                                checked={false}
-                                onChange={() => store.updateOtherFeeStatus(player.id, f.id, "Paid")}
-                                className="accent-[#D51F43] w-3.5 h-3.5 cursor-pointer shrink-0"
-                              />
-                            )}
-                            <span className="truncate">{f.title}</span>
+                          <span className="truncate">{f.title}</span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-mono text-[#DC2626]">₹{f.amount}</span>
+                            {canViewFinance && <OtherFeePaymentControls store={store} fee={f as any} playerName={player.name} />}
                           </div>
-                          <span className="font-mono text-[#DC2626]">₹{f.amount}</span>
                         </li>
                       ))}
                     </ul>
@@ -617,18 +611,11 @@ export function PlayerDetailsModal({
                             key={f.id}
                             className="flex items-center justify-between text-[#171C26] border-b border-border pb-1 last:border-0"
                           >
-                            <div className="flex items-center gap-2 truncate">
-                              {isAdmin && (
-                                <input
-                                  type="checkbox"
-                                  checked={true}
-                                  onChange={() => store.updateOtherFeeStatus(player.id, f.id, "Unpaid")}
-                                  className="accent-[#D51F43] w-3.5 h-3.5 cursor-pointer shrink-0"
-                                />
-                              )}
-                              <span className="truncate">{f.title}</span>
+                            <span className="truncate">{f.title}</span>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="font-mono text-[#15803D] line-through">₹{f.amount}</span>
+                              {canViewFinance && <OtherFeePaymentControls store={store} fee={f as any} playerName={player.name} />}
                             </div>
-                            <span className="font-mono text-[#15803D] line-through">₹{f.amount}</span>
                           </li>
                         );
                       })}

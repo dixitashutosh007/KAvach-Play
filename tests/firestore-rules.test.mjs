@@ -212,7 +212,7 @@ describe("Firestore Security Rules — Emulator Integration Tests", { skip: !emu
     await assertSucceeds(realAdminContext.firestore().collection("auditLogs").doc("log_1").get());
   });
 
-  it("SEC-001: specialist admin (isFinanceAdmin) can manage otherFees but cannot access super-admin boundaries", async () => {
+  it("SEC-001: specialist admin (isFinanceAdmin) cannot write otherFees directly (server route only) or reach super-admin boundaries", async () => {
     const { assertFails, assertSucceeds } = await import("@firebase/rules-unit-testing");
     // Seed finance admin appUsers doc
     await testEnv.withSecurityRulesDisabled(async (context) => {
@@ -226,9 +226,10 @@ describe("Firestore Security Rules — Emulator Integration Tests", { skip: !emu
 
     const financeContext = testEnv.authenticatedContext("finance_admin_uid");
 
-    // Finance admin can manage otherFees
+    // Finance admin manages otherFees through the audited server route (/api/finance/other-fees);
+    // direct client writes are refused for every role, Finance included.
     const feeDoc = financeContext.firestore().collection("players").doc("p_1").collection("otherFees").doc("fee_fin");
-    await assertSucceeds(feeDoc.set({ title: "Kit Fee", amount: 500, status: "Unpaid" }));
+    await assertFails(feeDoc.set({ title: "Kit Fee", amount: 500, status: "Unpaid" }));
 
     // Finance admin CANNOT write appConfig (super-admin only)
     const appConfigDoc = financeContext.firestore().collection("appConfig").doc("global");

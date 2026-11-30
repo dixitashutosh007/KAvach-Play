@@ -42,6 +42,8 @@ import { formatDate, normalizeIndianMobile, computeLateFees } from "@/lib/utils"
 import { resolveMyPlayers } from "@/lib/player-identity";
 import RazorReportView from "./RazorReportView";
 import { CreateFeeAdmin } from "./CreateFeeAdmin";
+import { OtherFeePaymentControls } from "./finance/OtherFeePaymentControls";
+import { NeedsAttention, NeedsAttentionBanner } from "./finance/NeedsAttention";
 import { FeePlansAdmin } from "./FeePlansAdmin";
 import { PlansView } from "./PlansView";
 import { DuesAndRemindersTab } from "./DuesAndRemindersTab";
@@ -676,20 +678,20 @@ function OtherFeesAdmin({ store }: { store: ReturnType<typeof useStore> }) {
     const template = store.feeTemplates.find((t) => t.id === selectedTemplate);
     if (!template) return;
 
+    const failed: string[] = [];
     for (const pid of selectedPlayers) {
-      await store.addOtherFee(
-        pid,
-        template.name,
-        template.amount,
-        assignComment,
-        template.id,
-      );
+      try {
+        await store.addOtherFee(pid, template.name, template.amount, assignComment, template.id);
+      } catch (err) {
+        failed.push(`${store.players.find((p) => p.id === pid)?.name || pid}: ${err instanceof Error ? err.message : "failed"}`);
+      }
     }
 
     setSelectedPlayers([]);
     setAssignComment("");
     setSearchPlayer("");
-    toast("Fee assigned successfully to selected players.", "success");
+    if (failed.length) toast(`Fee assigned to ${selectedPlayers.length - failed.length}; failed for ${failed.length} (${failed[0]}).`, "error");
+    else toast("Fee assigned successfully to selected players.", "success");
   };
 
   const togglePlayer = (id: string) => {
@@ -981,18 +983,7 @@ function OtherFeesAdmin({ store }: { store: ReturnType<typeof useStore> }) {
                       >
                         {isPaid ? "Paid" : "Unpaid"}
                       </span>
-                      <button
-                        onClick={() =>
-                          store.updateOtherFeeStatus(
-                            fee.playerId,
-                            fee.id,
-                            isPaid ? "Unpaid" : "Paid",
-                          )
-                        }
-                        className="text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded bg-surface-hover hover:bg-surface-hover text-text-secondary transition border border-border whitespace-nowrap"
-                      >
-                        Mark {isPaid ? "Unpaid" : "Paid"}
-                      </button>
+                      <OtherFeePaymentControls store={store} fee={fee as any} playerName={p?.name || "Player"} />
                     </div>
                   </div>
                 </div>
@@ -1050,14 +1041,14 @@ function AdminFinanceView({
 }) {
   const { toast } = useToast();
   const { confirm: confirmAction } = useConfirm();
-  type FinanceSubTab = "overview" | "matches" | "dues" | "razor" | "plans" | "fee" | "activity";
+  type FinanceSubTab = "overview" | "matches" | "dues" | "razor" | "attention" | "plans" | "fee" | "activity";
   const normalizeSubTab = (a?: string | null): FinanceSubTab => {
     if (!a) return "overview";
     const head = a.split(":")[0];
     if (head === "dues_unpaid" || head === "dues") return "dues";
     if (head === "matches" || head.startsWith("matches_date_")) return "matches";
     if (head === "plans") return "plans";
-    if (head === "overview" || head === "razor" || head === "fee" || head === "activity") {
+    if (head === "overview" || head === "razor" || head === "attention" || head === "fee" || head === "activity") {
       return head;
     }
     return "overview";
@@ -1241,6 +1232,7 @@ function AdminFinanceView({
             { key: "matches", label: "Match Finance" },
             { key: "dues", label: "Player Dues" },
             { key: "razor", label: "Transactions" },
+            { key: "attention", label: "Needs attention" },
             { key: "plans", label: "Studio & Plans" },
             { key: "fee", label: "Fee Mgmt" },
             { key: "activity", label: "Activity Log" },
@@ -1290,6 +1282,7 @@ function AdminFinanceView({
 
       {subTab === "overview" && (
         <div className="space-y-4" data-testid="finance-overview-section">
+          <NeedsAttentionBanner onOpen={() => setSubTab("attention")} />
           <div className="bg-surface rounded-2xl p-4 sm:p-5 border border-border space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -2063,6 +2056,7 @@ function AdminFinanceView({
 
       {/* D-19: the Activity Log (audit trail) moved here from Club. Purge controls
           stay Super Admin only; reading is enforced by Firestore rules. */}
+      {subTab === "attention" && <NeedsAttention />}
       {subTab === "activity" && <AuditLogTab isSuperAdmin={!!isSuperAdmin} />}
 
     </div>

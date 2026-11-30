@@ -2285,6 +2285,22 @@ export function useStore(user: User | null, readOnly: boolean = false) {
     }
   };
 
+  /**
+   * Other fees (custom fees, No Show, late fees, late-fee exemptions) change only through the
+   * server-audited POST /api/finance/other-fees; browsers can't write them (firestore.rules).
+   * Throws with the server's message on failure.
+   */
+  const otherFeeAction = async (body: Record<string, unknown>) => {
+    const res = await authedFetch("/api/finance/other-fees", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json?.error || `Could not update the fee (${res.status}).`);
+    return json as { ok: true; id?: string; status?: string; recorded?: number; amount?: number; reason?: string };
+  };
+
   const addOtherFee = async (
     playerId: string,
     titleOrObj: string | { title: string; amount: number; comment?: string; templateId?: string },
@@ -2296,109 +2312,41 @@ export function useStore(user: User | null, readOnly: boolean = false) {
     const a = typeof titleOrObj === "string" ? (amount || 0) : titleOrObj.amount;
     const c = typeof titleOrObj === "string" ? comment : titleOrObj.comment;
     const tmpl = typeof titleOrObj === "string" ? templateId : titleOrObj.templateId;
-    const id = crypto.randomUUID();
-    const docRef = doc(db, "players", playerId, "otherFees", id);
-    try {
-      await setDoc(docRef, {
-        id,
-        playerId,
-        title: t,
-        amount: a,
-        comment: c || "",
-        templateId: tmpl || "",
-        status: "Unpaid",
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      const p = players.find((p) => p.id === playerId);
-      logAudit({ ...getActor(), action: "created", entity: "fee", entityId: id, entityLabel: t, changes: [{ field: "amount", newValue: `₹${a}` }], summary: `Added fee "${t}" (₹${a}) for ${p?.name || playerId}` });
-      createNotification(
-        playerId,
-        "Fee Added",
-        `A new fee "${t}" of ₹${a} was added.`,
-        "email",
-      );
-      return id;
-    } catch (err) {
-      handleFirestoreError(
-        err,
-        OperationType.CREATE,
-        `players/${playerId}/otherFees/${id}`,
-      );
-      return undefined;
-    }
+    const out = await otherFeeAction({ action: "create", playerId, title: t, amount: a, comment: c || "", templateId: tmpl || "" });
+    createNotification(playerId, "Fee Added", `A new fee "${t}" of ₹${a} was added.`, "email");
+    return out.id;
   };
 
+  /**
+   * Status changes for an other fee (server-audited). "Paid" records a manual collection
+   * (method: cash / upi / bank, default cash); "Unpaid" reverses a manual collection and needs a
+   * reason (online payments are refused); "Cancelled" needs a reason.
+   */
   const updateOtherFeeStatus = async (
     playerId: string,
     feeId: string,
     status: OtherFee["status"],
-    paymentMethod?: "manual" | "razorpay",
+    _paymentMethod?: "manual" | "razorpay",
+    opts: { method?: string; reference?: string; reason?: string } = {},
   ) => {
-    const docRef = doc(db, "players", playerId, "otherFees", feeId);
-    try {
-      const updateData: any = { status, updatedAt: serverTimestamp() };
-      if (paymentMethod) updateData.paymentMethod = paymentMethod;
-      await updateDoc(docRef, updateData);
-
-      const player = players.find((p) => p.id === playerId);
-      const fee = otherFees.find((f) => f.id === feeId);
-      const auditAction = status === "Paid" ? "paid" as const : "status_change" as const;
-      logAudit({ ...getActor(), action: auditAction, entity: "fee", entityId: feeId, entityLabel: fee?.title || feeId, changes: [{ field: "status", oldValue: fee?.status, newValue: status }], summary: `${player?.name || "Player"} ${status === "Paid" ? "paid" : `status → ${status}`} fee "${fee?.title || ""}"` });
-
-      if (status === "Paid" && player && fee) {
-        createNotification(
-          player.id,
-          "Payment Successful",
-          `Your payment for the fee "${fee.title}" was successful.`,
-          "in_app"
-        );
-        // Notify Admin
-        createNotification(
-          "admin",
-          "Fee Payment Received",
-          `${player.name} has paid the fee "${fee.title}".`,
-          "in_app"
-        );
-      } else if (status === "Failed" && player && fee) {
-        // Notify Admin
-        createNotification(
-          "admin",
-          "Fee Payment Failed",
-          `${player.name}'s payment for the fee "${fee.title}" failed.`,
-          "in_app"
-        );
-      }
-    } catch (err) {
-      handleFirestoreError(
-        err,
-        OperationType.UPDATE,
-        `players/${playerId}/otherFees/${feeId}`,
-      );
+    if (status === "Paid") {
+      await otherFeeAction({ action: "markPaid", playerId, feeId, method: opts.method || "cash", reference: opts.reference });
+    } else if (status === "Unpaid") {
+      await otherFeeAction({ action: "markUnpaid", playerId, feeId, reason: opts.reason });
+    } else if (status === "Cancelled") {
+      await otherFeeAction({ action: "cancel", playerId, feeId, reason: opts.reason });
+    } else {
+      throw new Error(`Fees can't be set to ${status} by hand.`);
     }
   };
 
+  /** Cancels an unpaid fee (kept as Cancelled for the record; never hard-deleted). */
   const deleteOtherFee = async (playerId: string, feeId: string, cancelledBy?: string) => {
-    const oldFee = otherFees.find(f => f.id === feeId);
-    const playerName = players.find(p => p.id === playerId)?.name || playerId;
-    const docRef = doc(db, "players", playerId, "otherFees", feeId);
-    try {
-      if (cancelledBy) {
-        await updateDoc(docRef, { status: "Cancelled", cancelledBy, cancelledAt: serverTimestamp(), updatedAt: serverTimestamp() });
-        setOtherFees((prev) => prev.map((f) => f.id === feeId ? { ...f, status: "Cancelled" as const, cancelledBy } : f));
-        logAudit({ ...getActor(), action: "status_change", entity: "fee", entityId: feeId, entityLabel: oldFee?.title || feeId, changes: [{ field: "status", oldValue: oldFee?.status, newValue: "Cancelled" }], summary: `Cancelled fee "${oldFee?.title || ""}" for ${playerName}` });
-      } else {
-        await deleteDoc(docRef);
-        logAudit({ ...getActor(), action: "deleted", entity: "fee", entityId: feeId, entityLabel: oldFee?.title || feeId, changes: [], summary: `Deleted fee "${oldFee?.title || ""}" for ${playerName}` });
-      }
-    } catch (err) {
-      handleFirestoreError(
-        err,
-        OperationType.DELETE,
-        `players/${playerId}/otherFees/${feeId}`,
-      );
-    }
+    await otherFeeAction({ action: "cancel", playerId, feeId, reason: cancelledBy ? `Cancelled by ${cancelledBy}` : "Cancelled by admin" });
   };
+
+  /** Records the late fee for a match as its own unpaid due (server-computed; idempotent). */
+  const recordLateFee = (playerId: string, matchId: string) => otherFeeAction({ action: "recordLateFee", playerId, matchId });
 
   const addFeeTemplate = async (name: string, amount: number) => {
     const id = crypto.randomUUID();
@@ -3339,6 +3287,7 @@ export function useStore(user: User | null, readOnly: boolean = false) {
     addOtherFee,
     updateOtherFeeStatus,
     deleteOtherFee,
+    recordLateFee,
     feeTemplates,
     addFeeTemplate,
     deleteFeeTemplate,

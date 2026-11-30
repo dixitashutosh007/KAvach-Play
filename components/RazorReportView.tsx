@@ -1,7 +1,7 @@
 import { useState, useMemo } from "react";
 import { useStore } from "@/hooks/useStore";
 import { formatDate } from "@/lib/utils";
-import { buildTransactionsLedger, type TxnChannel } from "@/lib/transactions-ledger";
+import { buildTransactionsLedger, TXN_CATEGORY_LABELS, type TxnCategory, type TxnChannel } from "@/lib/transactions-ledger";
 
 export default function RazorReportView({
   store,
@@ -10,6 +10,8 @@ export default function RazorReportView({
 }) {
   const [page, setPage] = useState(1);
   const [filter, setFilter] = useState<TxnChannel | "all">("all");
+  // What the money was for (match fee, late fee, no-show, other fee, Studio, Shop).
+  const [category, setCategory] = useState<TxnCategory | "all">("all");
   const itemsPerPage = 10;
 
   const ledger = useMemo(
@@ -40,9 +42,12 @@ export default function RazorReportView({
     clubSponsoredTotal,
     playerSponsoredTotal,
     offsetTotal,
+    categoryTotals,
   } = ledger;
 
-  const filtered = filter === "all" ? transactions : transactions.filter((t) => t.channel === filter);
+  const filtered = transactions.filter(
+    (t) => (filter === "all" || t.channel === filter) && (category === "all" || t.category === category),
+  );
   const totalPages = Math.ceil(filtered.length / itemsPerPage);
   const currentTransactions = filtered.slice(
     (page - 1) * itemsPerPage,
@@ -128,6 +133,35 @@ export default function RazorReportView({
         </div>
       </div>
 
+      <section aria-label="Collected by type" data-testid="ledger-category-totals" className="space-y-1.5">
+        <p className="text-[10px] font-bold uppercase tracking-widest text-text-secondary">Collected by type (money received)</p>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+          {(Object.keys(TXN_CATEGORY_LABELS) as TxnCategory[]).map((c) => {
+            const active = category === c;
+            const count = transactions.filter((t) => t.category === c && t.isCash).length;
+            return (
+              <button
+                key={c}
+                type="button"
+                data-testid={`ledger-category-${c}`}
+                aria-pressed={active}
+                onClick={() => { setCategory(active ? "all" : c); setPage(1); }}
+                className={`min-h-[56px] rounded-xl border px-3 py-2 text-left transition cursor-pointer ${active ? "border-accent bg-accent/10" : "border-border bg-surface hover:bg-surface-hover"}`}
+              >
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-text-secondary">{TXN_CATEGORY_LABELS[c]}</span>
+                <span className="block font-mono text-base font-black text-text-primary">₹{categoryTotals[c].toLocaleString("en-IN")}</span>
+                <span className="block text-[10px] text-text-muted">{count} payment{count === 1 ? "" : "s"}</span>
+              </button>
+            );
+          })}
+        </div>
+        {category !== "all" && (
+          <button type="button" onClick={() => { setCategory("all"); setPage(1); }} className="text-[11px] font-bold text-accent hover:underline cursor-pointer">
+            Showing {TXN_CATEGORY_LABELS[category]} only · show all
+          </button>
+        )}
+      </section>
+
       <div className="flex gap-1.5 flex-wrap">
         {(["all", "razorpay", "cash", "subscription_covered", "club_sponsored", "player_sponsored", "studio"] as const).map((f) => {
           const active = filter === f;
@@ -202,7 +236,10 @@ export default function RazorReportView({
                       {t.product}
                     </td>
                     <td className="px-4 py-3">
-                      {channelBadge(t.channel)}
+                      <div className="flex flex-col items-start gap-1">
+                        <span data-testid="ledger-row-category" className="text-[10px] font-bold text-text-secondary whitespace-nowrap">{TXN_CATEGORY_LABELS[t.category]}</span>
+                        {channelBadge(t.channel)}
+                      </div>
                     </td>
                     <td className={`px-4 py-3 text-right font-mono font-bold ${amountColor(t.channel)}`}>
                       ₹{t.amount}

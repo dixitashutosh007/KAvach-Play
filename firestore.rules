@@ -651,9 +651,12 @@ service cloud.firestore {
         );
       allow delete: if isClubAdmin() && isValidId(playerId);
 
+      // Other fees (custom fees, No Show, late fees, late-fee exemptions) are written only by the
+      // server: POST /api/finance/other-fees (audited) and the Razorpay webhook. No client — not
+      // even an admin — creates, settles, reverses, cancels or deletes them directly.
       match /otherFees/{feeId} {
         allow read: if isFinanceAdmin() || isSuperAdmin() || isSelf(playerId);
-        allow create, update, delete: if isFinanceAdmin() || isSuperAdmin();
+        allow create, update, delete: if false;
       }
     }
 

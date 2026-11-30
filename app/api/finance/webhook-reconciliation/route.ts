@@ -63,6 +63,27 @@ export async function GET(req: Request) {
         };
       })
       .sort((a: any, b: any) => String(b.lastSeenAt).localeCompare(String(a.lastSeenAt)));
+    // Who paid and for what (from the checkout's intent), so Finance can act without IDs.
+    const db = getServerFirestore();
+    const intentIds = [...new Set(items.map((i: any) => i.intentId).filter((v: any) => typeof v === "string" && /^[A-Za-z0-9_-]{1,140}$/.test(v)))] as string[];
+    const intents = new Map<string, any>();
+    if (intentIds.length) {
+      const snaps = await db.getAll(...intentIds.map((id) => db.collection("razorpayIntents").doc(id)));
+      for (const s of snaps) if (s.exists) intents.set(s.id, s.data() || {});
+    }
+    const playerIds = [...new Set([...intents.values()].map((x) => x.playerId || x.orderPayload?.playerId).filter((v) => typeof v === "string" && v))] as string[];
+    const names = new Map<string, string>();
+    if (playerIds.length) {
+      const snaps = await db.getAll(...playerIds.map((id) => db.collection("players").doc(id)));
+      for (const s of snaps) if (s.exists) names.set(s.id, String(s.data()?.name || ""));
+    }
+    for (const item of items as any[]) {
+      const intent = item.intentId ? intents.get(item.intentId) : undefined;
+      const pid = intent?.playerId || intent?.orderPayload?.playerId || null;
+      item.intentType = intent?.type || null;
+      item.playerId = pid;
+      item.playerName = pid ? names.get(pid) || null : null;
+    }
     return NextResponse.json({ items });
   } catch (err) {
     console.error("[finance/webhook-reconciliation] list failed:", err instanceof Error ? err.message : err);

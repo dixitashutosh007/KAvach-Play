@@ -17,6 +17,18 @@ export type TxnChannel =
   | "offset"
   | "studio";
 
+/** What the money was for (independent of how it was paid). */
+export type TxnCategory = "match_fee" | "late_fee" | "no_show" | "other_fee" | "studio" | "shop";
+
+export const TXN_CATEGORY_LABELS: Record<TxnCategory, string> = {
+  match_fee: "Match fees",
+  late_fee: "Late fees",
+  no_show: "No-show fees",
+  other_fee: "Other fees",
+  studio: "Studio",
+  shop: "Shop",
+};
+
 export interface LedgerTransaction {
   id: string;
   date: number;
@@ -25,6 +37,16 @@ export interface LedgerTransaction {
   amount: number;
   channel: TxnChannel;
   isCash: boolean;
+  category: TxnCategory;
+}
+
+/** Late fee / no-show / other — the same rules Finance uses elsewhere (templateId or title). */
+export function otherFeeCategory(f: { title?: string; templateId?: string }): Exclude<TxnCategory, "match_fee" | "studio" | "shop"> {
+  const title = String(f.title || "").toLowerCase();
+  const tmpl = String(f.templateId || "");
+  if ((tmpl.startsWith("latefee_") && !tmpl.startsWith("latefee_exempt_")) || title.startsWith("late fee:") || title === "late fee") return "late_fee";
+  if (/^no[\s-]?show\b/.test(title)) return "no_show";
+  return "other_fee";
 }
 
 export interface LedgerSummary {
@@ -37,6 +59,8 @@ export interface LedgerSummary {
   clubSponsoredTotal: number;
   playerSponsoredTotal: number;
   offsetTotal: number;
+  /** Money actually received (cash, UPI/bank, Razorpay, Studio) per category. */
+  categoryTotals: Record<TxnCategory, number>;
 }
 
 export function buildTransactionsLedger({
@@ -59,11 +83,22 @@ export function buildTransactionsLedger({
   const matchMap = new Map(matches.map((m) => [m.id, m]));
   const playerMap = new Map(players.map((pl) => [pl.id, pl]));
 
-  const pushUnique = (txn: LedgerTransaction) => {
+  const pushUnique = (txn: Omit<LedgerTransaction, "category"> & { category?: TxnCategory }) => {
     if (seenIds.has(txn.id)) return;
     seenIds.add(txn.id);
-    list.push(txn);
+    const category: TxnCategory =
+      txn.category ?? (txn.id.startsWith("sub_") ? "studio" : txn.id.startsWith("merch_") ? "shop" : "match_fee");
+    list.push({ ...txn, category });
   };
+
+  // Online match payments made before the webhook fix stored the whole checkout amount (match fee
+  // + late fee) on the match row, while the late fee also has its own Paid record. Subtract late
+  // fees paid in the SAME Razorpay payment so each rupee is counted once (newer rows are exact).
+  const lateFeesByRzp = new Map<string, number>();
+  for (const f of otherFees as (OtherFee & { razorpayPaymentId?: string })[]) {
+    if (f.status !== "Paid" || !f.razorpayPaymentId || otherFeeCategory(f) !== "late_fee") continue;
+    lateFeesByRzp.set(f.razorpayPaymentId, (lateFeesByRzp.get(f.razorpayPaymentId) || 0) + (Number(f.amount) || 0));
+  }
 
   for (const p of payments) {
     const match = matchMap.get(p.matchId);
@@ -117,7 +152,13 @@ export function buildTransactionsLedger({
     }
 
     // 4. Actual Cash Received (Razorpay or verified manual cash/bank/UPI)
-    if (cls.cashReceived > 0) {
+    let matchCash = cls.cashReceived;
+    const rzp = (p as MatchPayment & { razorpayPaymentId?: string }).razorpayPaymentId;
+    const expectedFee = p.feeOverride !== undefined ? Number(p.feeOverride) || 0 : Number(match.fee) || 0;
+    if (rzp && matchCash > expectedFee && lateFeesByRzp.has(rzp)) {
+      matchCash = Math.max(0, matchCash - (lateFeesByRzp.get(rzp) || 0));
+    }
+    if (matchCash > 0) {
       const isRazorpay = cls.category === "razorpay";
       const methodLabel =
         p.manualMethod === "cash_collected"
@@ -134,7 +175,7 @@ export function buildTransactionsLedger({
         date: pmtDate,
         name: player.name,
         product: productDesc,
-        amount: cls.cashReceived,
+        amount: matchCash,
         channel: isRazorpay ? "razorpay" : "cash",
         isCash: true,
       });
@@ -155,6 +196,7 @@ export function buildTransactionsLedger({
       amount: Math.max(0, Math.round(Number(f.amount) || 0)),
       channel: isRazorpay ? "razorpay" : "cash",
       isCash: true,
+      category: otherFeeCategory(f),
     });
   }
 
@@ -211,5 +253,12 @@ export function buildTransactionsLedger({
     clubSponsoredTotal: sumBy("club_sponsored"),
     playerSponsoredTotal: sumBy("player_sponsored"),
     offsetTotal: sumBy("offset"),
+    categoryTotals: (Object.keys(TXN_CATEGORY_LABELS) as TxnCategory[]).reduce(
+      (acc, c) => {
+        acc[c] = list.filter((t) => t.category === c && t.isCash).reduce((sum, t) => sum + t.amount, 0);
+        return acc;
+      },
+      {} as Record<TxnCategory, number>,
+    ),
   };
 }
