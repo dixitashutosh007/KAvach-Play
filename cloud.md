@@ -71,6 +71,8 @@ Those warnings did not block deployment. The rules were not fully security-audit
 
 **Deployment safeguards:**
 - Never run `firebase deploy --only firestore` casually: the configuration lists both production and development databases.
+- `firebase deploy --only firestore:rules` is equally unsafe: it also deploys to **both** databases. Only `--only firestore:<databaseId>` targets one. See [`docs/operations/SHOP_RULES_DEPLOYMENT.md`](docs/operations/SHOP_RULES_DEPLOYMENT.md) (authoritative procedure).
+- Deploy production rules only together with the matching production application release.
 - Never omit the explicit database target for a Firestore rules deployment.
 - Before any rules deployment, inspect the current branch, `firebase.json`, rules diff, project ID, and exact target.
 - Use a dry-run first.

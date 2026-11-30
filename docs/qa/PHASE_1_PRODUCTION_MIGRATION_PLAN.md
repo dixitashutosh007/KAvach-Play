@@ -53,12 +53,28 @@ node scripts/migrate-admin-claims.js --execute
 - Re-run `node scripts/migrate-admin-claims.js --report` to confirm all allowlisted accounts now show `Claim: { admin: true }`.
 
 ### Step 4: Deploy Firestore Security Rules & Application Code
-Deploy the hardened rules and application build:
+> ⚠️ **Do not use `firebase deploy --only firestore:rules` (or `--only firestore`).** In this
+> repository `firebase.json` maps **both** the production and the staging database to the same
+> `firestore.rules`, and those commands deploy the rules to **both**. Always name the database.
+> The authoritative procedure is [`docs/operations/SHOP_RULES_DEPLOYMENT.md`](../operations/SHOP_RULES_DEPLOYMENT.md).
+
+> ⚠️ **Production rules must only be deployed together with the matching production application
+> release** (the same commit reaching `main` and its Amplify build). Rules deployed ahead of the
+> code they were written for can break the live app's existing client writes.
+
+**Staging first** (database `kavach-play-db-ext`, the `mig-mov` deployment), then verify there:
 ```bash
-firebase deploy --only firestore:rules
-npm run build
-# Deploy to production hosting / Vercel
+npx firebase deploy --only firestore:kavach-play-db-ext --project gen-lang-client-0004191483
 ```
+
+**Production** (database `ai-studio-cae01507-23c3-4ee4-92c8-848c4cf7d412`), only with owner
+approval and in the same release window as the production application build:
+```bash
+npx firebase deploy --only firestore:ai-studio-cae01507-23c3-4ee4-92c8-848c4cf7d412 --project gen-lang-client-0004191483
+```
+Then build and release the matching application code to production hosting.
+
+Check the CLI output lists only the intended database; if the other database appears, stop.
 
 ### Step 5: Post-Deployment Verification
 1. Sign in as an authorized super-admin.

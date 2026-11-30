@@ -35,9 +35,10 @@ Verified against the CLI's own resolver (`node_modules/firebase-tools/lib/firest
 databases. The staging entry in `firebase.json` has rules and no indexes file, so the staging-only
 command deploys rules only.
 
-Note: `docs/qa/PHASE_1_PRODUCTION_MIGRATION_PLAN.md` and `docs/secrets-migration.md` give
-`firebase deploy --only firestore:rules`; today that also deploys to production. Do not use it
-for this staging step.
+This document is the authoritative procedure for Firestore rules deployments in this repository.
+`docs/qa/PHASE_1_PRODUCTION_MIGRATION_PLAN.md`, `docs/secrets-migration.md` and `cloud.md` point
+here. The first two previously gave `firebase deploy --only firestore:rules`, which deploys to
+production too (corrected 2026-11-30).
 
 ## Staging procedure
 

@@ -29,10 +29,29 @@ Copy the current values from Firestore before doing the purge below.
 
 ### 2. Deploy the new Firestore rules
 
-The rules now reject any appConfig write that includes a secret field. Deploy them:
+The rules now reject any appConfig write that includes a secret field.
+
+> ⚠️ **Do not use `firebase deploy --only firestore:rules`.** `firebase.json` maps both the
+> production and the staging database to the same `firestore.rules`, so that command deploys to
+> **both**. Name the database explicitly. The authoritative procedure is
+> [`docs/operations/SHOP_RULES_DEPLOYMENT.md`](operations/SHOP_RULES_DEPLOYMENT.md).
+>
+> ⚠️ **Production rules must only be deployed together with the matching production application
+> release**, never ahead of it. `firestore.rules` on the current branch also carries other
+> changes (for example the Shop redesign's server-only `merchOrders`) that the production app
+> may not yet support.
+
+Staging (`kavach-play-db-ext`) first:
 
 ```
-firebase deploy --only firestore:rules --project gen-lang-client-0004191483
+npx firebase deploy --only firestore:kavach-play-db-ext --project gen-lang-client-0004191483
+```
+
+Production (`ai-studio-cae01507-23c3-4ee4-92c8-848c4cf7d412`), only with owner approval and in
+the same release as the production application:
+
+```
+npx firebase deploy --only firestore:ai-studio-cae01507-23c3-4ee4-92c8-848c4cf7d412 --project gen-lang-client-0004191483
 ```
 
 ### 3. Purge secrets from the current DB
