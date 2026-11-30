@@ -796,16 +796,21 @@ service cloud.firestore {
     match /merchOrders/{orderId} {
       allow read: if isAnyAdmin() || (isSignedIn() && isSelf(resource.data.playerId));
       allow create: if false;
-      // A player may correct print details on their own order (e.g. jersey name);
-      // nothing financial, no status and no provenance.
+      // A player may correct the print details of their OWN order (size, spec, name and number to
+      // print) while it is still being collected, i.e. before the batch is ready for the vendor.
+      // Explicit allowlist: identity, product, price, quantity, options (they can carry price
+      // add-ons), payment, fulfilment, provenance and audit fields can never change from a client.
       allow update: if isSignedIn()
         && isSelf(existing().playerId)
-        && isValidMerchOrder(incoming())
-        && !incoming().diff(existing()).affectedKeys().hasAny([
-          'orderStatus', 'merchId', 'merchName', 'paymentStatus', 'price', 'playerId', 'createdAt',
-          'isManual', 'quantity', 'customSelections', 'customPriceAdditions'
-        ])
-        && !incoming().diff(existing()).affectedKeys().hasAny(merchOrderServerOnlyKeys());
+        && existing().get('orderStatus', '') in ['Order Placed', 'Awaiting Min Order Qnty']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['size', 'spec', 'jerseyName', 'jerseyNumber', 'updatedAt'])
+        && !incoming().diff(existing()).affectedKeys().hasAny(merchOrderServerOnlyKeys())
+        && incoming().get('size', '') is string && incoming().get('size', '').size() <= 40
+        && incoming().get('spec', '') is string && incoming().get('spec', '').size() <= 200
+        && incoming().get('jerseyName', '') is string && incoming().get('jerseyName', '').size() <= 40
+        && incoming().get('jerseyNumber', '') is string && incoming().get('jerseyNumber', '').size() <= 10
+        && (!incoming().diff(existing()).affectedKeys().hasAny(['updatedAt']) || incoming().updatedAt == request.time)
+        && isValidMerchOrder(incoming());
       allow delete: if false;
     }
 

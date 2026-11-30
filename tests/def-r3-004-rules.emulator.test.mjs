@@ -230,6 +230,63 @@ describe("DEF-R3-004: Firestore Security Rules — Positive & Negative Tests", {
       // Non-owner cannot update at all
       await assertFails(as("uid_p2").collection("merchOrders").doc("ord_1").update({ size: "S" }));
     });
+
+    // Shop hardening (2026-11-30): explicit allowlist + editable-stage gate for player self-edits.
+    it("allows the owner to edit only print details (size, spec, jerseyName, jerseyNumber, updatedAt=request.time)", async () => {
+      const p1 = as("uid_p1");
+      const ref = p1.collection("merchOrders").doc("ord_1");
+      await assertSucceeds(ref.update({ size: "XL", spec: "Slim fit" }));
+      await assertSucceeds(ref.update({ jerseyName: "ROHIT", jerseyNumber: "45", updatedAt: serverTimestamp() }));
+      await assertFails(ref.update({ jerseyName: "ROHIT", updatedAt: new Date(0) }), "updatedAt must be the server time");
+      // Wrong types / oversize values
+      await assertFails(ref.update({ jerseyNumber: 45 }));
+      await assertFails(ref.update({ jerseyName: "X".repeat(41) }));
+      await assertFails(ref.update({ size: "X".repeat(41) }));
+    });
+
+    it("denies identity, product, price, quantity, options, payment, fulfilment, provenance and audit fields (alone or mixed with a print edit)", async () => {
+      const ref = as("uid_p1").collection("merchOrders").doc("ord_1");
+      const denied = [
+        { playerName: "Someone Else" },
+        { quantity: 5 },
+        { customSelections: { Sleeve: "Full" } },
+        { customPriceAdditions: 0 },
+        { isManual: true },
+        { orderSource: "admin" },
+        { trustedSource: "server" },
+        { intentId: "intent_x" },
+        { priceSnapshot: { totalAmount: 1 } },
+        { priceBreakdown: { totalPrice: 1 } },
+        { razorpayPaymentId: "pay_x" },
+        { paymentMethod: "cash" },
+        { paymentHistory: [] },
+        { cashCollectedByName: "Me" },
+        { fulfilmentHistory: [] },
+        { deliveredAt: "2026-11-30" },
+        { createdByUid: "uid_p1" },
+        { status: "Pending" },
+        { anyNewField: "x" },
+      ];
+      for (const patch of denied) {
+        await assertFails(ref.update(patch), JSON.stringify(patch));
+        await assertFails(ref.update({ ...patch, size: "L" }), `mixed: ${JSON.stringify(patch)}`);
+      }
+    });
+
+    it("locks print details once the order is past the collection stage", async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        const base = { playerId: "p1", playerName: "Player 1", merchId: "merch_1", merchName: "Club Jersey", price: 1200, paymentStatus: "Paid", createdAt: new Date() };
+        for (const [id, orderStatus] of [["st_await", "Awaiting Min Order Qnty"], ["st_ready", "Ready to Place Order"], ["st_recv", "Order Received"], ["st_done", "Fulfilled"], ["st_none", null]]) {
+          await db.collection("merchOrders").doc(id).set({ id, ...base, ...(orderStatus ? { orderStatus } : {}) });
+        }
+      });
+      const p1 = as("uid_p1");
+      await assertSucceeds(p1.collection("merchOrders").doc("st_await").update({ size: "L" }), "still collecting");
+      for (const id of ["st_ready", "st_recv", "st_done", "st_none"]) {
+        await assertFails(p1.collection("merchOrders").doc(id).update({ size: "L" }), id);
+      }
+    });
   });
 
   // ── 3. /pollResponses/{responseId} ─────────────────────────────────────────
