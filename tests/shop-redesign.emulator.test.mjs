@@ -302,6 +302,82 @@ describe("Shop redesign: orders, payments, fulfilment and audit (Firestore emula
     assert.equal((await data(`merchOrders/${legacy}`)).paymentStatus, "Paid");
   });
 
+  // ── F-04: payment in progress ──
+
+  const startDuesCheckout = (s, orderId) =>
+    call(orderPOST, "/api/razorpay/order", { intentData: { type: "finance_dues", playerId: s.playerId, items: [{ type: "merch", merchId: orderId }] } }, asPlayer(s.playerUid));
+  async function capture(ord, amountPaise) {
+    const pay = `pay_${uid("G")}`;
+    const text = JSON.stringify({ event: "payment.captured", payload: { payment: { entity: { id: pay, order_id: ord.json.id, amount: amountPaise, currency: "INR", status: "captured", notes: { intentId: ord.json.intentId } } } } });
+    const res = await webhookPOST(new Request("http://localhost/api/razorpay/webhook", { method: "POST", headers: { "content-type": "application/json", "x-razorpay-signature": crypto.createHmac("sha256", SECRET).update(text).digest("hex") }, body: text }));
+    return { status: res.status, json: await res.json(), pay };
+  }
+
+  it("SH-13 while the player is paying in My Dues, cash / delete / re-price are refused until the admin confirms (override audited)", async () => {
+    const s = await seed();
+    const { json } = await place(manualBody(s, { paymentMode: "dues" }), asClub(s.adminUid));
+    const ord = await startDuesCheckout(s, json.id);
+    assert.equal(ord.status, 200, JSON.stringify(ord.json));
+
+    const cash = await manage({ action: "markCashPaid", orderId: json.id }, asClub(s.adminUid));
+    assert.equal(cash.status, 409);
+    assert.equal(cash.json.code, "PAYMENT_IN_PROGRESS");
+    assert.equal(cash.json.intentId, ord.json.intentId);
+    const del = await manage({ action: "delete", orderId: json.id, reason: "x" }, asClub(s.adminUid));
+    assert.equal(del.json.code, "PAYMENT_IN_PROGRESS");
+    const reprice = await manage({ action: "editDetails", orderId: json.id, quantity: 2 }, asClub(s.adminUid));
+    assert.equal(reprice.json.code, "PAYMENT_IN_PROGRESS");
+    // Non-financial changes are never blocked.
+    assert.equal((await manage({ action: "fulfilment", orderId: json.id, orderStatus: "Order Received" }, asClub(s.adminUid))).status, 200);
+    assert.equal((await manage({ action: "editDetails", orderId: json.id, jerseyName: "RO" }, asClub(s.adminUid))).status, 200);
+    assert.equal((await data(`merchOrders/${json.id}`)).paymentStatus, "Unpaid", "nothing financial changed");
+
+    // The player's payment completes first: applied normally, and now cash is simply "already paid".
+    const cap = await capture(ord, 120000);
+    assert.equal(cap.json.outcome, "processed");
+    assert.equal((await data(`merchOrders/${json.id}`)).razorpayPaymentId, cap.pay);
+    assert.equal((await manage({ action: "markCashPaid", orderId: json.id }, asClub(s.adminUid))).status, 409);
+  });
+
+  it("SH-14 a confirmed override is recorded; the late online payment is not applied twice and is held for Finance", async () => {
+    const s = await seed();
+    const { json } = await place(manualBody(s, { paymentMode: "dues" }), asClub(s.adminUid));
+    const ord = await startDuesCheckout(s, json.id);
+    const cash = await manage({ action: "markCashPaid", orderId: json.id, confirmPendingPayment: true }, asClub(s.adminUid));
+    assert.equal(cash.status, 200);
+    const audit = (await auditsFor(json.id)).find((a) => /Cash ₹/.test(a.summary));
+    assert.match(audit.changes.find((c) => c.field === "pendingOnlinePayment").newValue, new RegExp(ord.json.intentId));
+    const cap = await capture(ord, 120000);
+    assert.equal(cap.status, 200);
+    assert.notEqual(cap.json.outcome, "processed", "not applied to an order already paid in cash");
+    const o = await data(`merchOrders/${json.id}`);
+    assert.equal(o.paymentMethod, "cash");
+    assert.equal(o.razorpayPaymentId, undefined);
+    const dl = await db.collection("webhookDeadLetters").where("paymentId", "==", cap.pay).get();
+    assert.equal(dl.size, 1, "recorded for Finance reconciliation / refund");
+  });
+
+  it("SH-15 old (stale) pending checkouts don't block admins", async () => {
+    const s = await seed();
+    const { json } = await place(manualBody(s, { paymentMode: "dues" }), asClub(s.adminUid));
+    await db.collection("razorpayIntents").add({ type: "finance_dues", playerId: s.playerId, status: "pending", createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000), items: [{ type: "merch", merchId: json.id, amount: 1200 }] });
+    assert.equal((await manage({ action: "markCashPaid", orderId: json.id }, asClub(s.adminUid))).status, 200);
+  });
+
+  // ── F-03: Shop dues in WhatsApp reminders ──
+
+  it("SH-16 the due reminder amount and text include the player's unpaid Shop orders", async () => {
+    const s = await seed();
+    await db.doc(`players/${s.playerId}`).set({ mobile: "+919876500001" }, { merge: true });
+    await place(manualBody(s, { paymentMode: "dues" }), asClub(s.adminUid));
+    await place(manualBody(s, { paymentMode: "cash" }), asClub(s.adminUid));
+    const { resolveAuthorizedDueReminder } = await import("../lib/reminder-server.ts");
+    const r = await resolveAuthorizedDueReminder(db, { playerId: s.playerId, channel: "whatsapp", origin: "https://example.test" });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(r.amount, 1200, "only the unpaid order");
+    assert.match(r.duesText, /Shop: Jersey .* \(₹1200\)/);
+  });
+
   // ── product images ──
 
   it("SH-12 product image upload: Club Admin only, images only, ≤ 5 MB, returns the Storage URL", async () => {

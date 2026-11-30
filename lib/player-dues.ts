@@ -1,6 +1,6 @@
 import { isMatchBillable } from "./matchBillable.ts";
 import { classifyMatchPayment } from "./match-finance.ts";
-import type { Match, MatchPayment, OtherFee, Player } from "./types.ts";
+import type { Match, MatchPayment, MerchOrder, OtherFee, Player } from "./types.ts";
 
 export interface BillableMatchPaymentItem {
   payment: MatchPayment;
@@ -14,8 +14,11 @@ export interface PlayerDuesSummary {
   hasDues: boolean;
   matchDue: number;
   otherFeeDue: number;
+  /** Unpaid Club Shop orders (merchOrders is the source of truth; no otherFees copy). */
+  shopDue: number;
   billableMatchPayments: BillableMatchPaymentItem[];
   unpaidOtherFees: OtherFee[];
+  unpaidShopOrders: MerchOrder[];
 }
 
 /**
@@ -29,12 +32,15 @@ export interface PlayerDuesSummary {
  * 4. Respects `payment.feeOverride` if defined; otherwise uses `match.fee`.
  * 5. Sums unpaid other fees (`status === "Unpaid"`).
  * 6. `hasDues` and `dueCount` consistently derive from billable obligations.
+ * 7. Adds unpaid Club Shop orders (`paymentStatus === "Unpaid"`, price > 0) once per order id,
+ *    the same set Finance → My Dues lists. Optional: callers that pass no orders are unchanged.
  */
 export function calculatePlayerDues(
   myPlayers: Player[] | undefined | null,
   payments: MatchPayment[] | undefined | null,
   matches: Match[] | undefined | null,
   otherFees: OtherFee[] | undefined | null,
+  merchOrders?: MerchOrder[] | undefined | null,
 ): PlayerDuesSummary {
   const emptySummary: PlayerDuesSummary = {
     totalDue: 0,
@@ -42,8 +48,10 @@ export function calculatePlayerDues(
     hasDues: false,
     matchDue: 0,
     otherFeeDue: 0,
+    shopDue: 0,
     billableMatchPayments: [],
     unpaidOtherFees: [],
+    unpaidShopOrders: [],
   };
 
   if (!myPlayers || myPlayers.length === 0) {
@@ -79,8 +87,18 @@ export function calculatePlayerDues(
   );
   const otherFeeDue = unpaidOther.reduce((sum, f) => sum + (f.amount || 0), 0);
 
-  const totalDue = matchDue + otherFeeDue;
-  const dueCount = billableMatchPayments.length + unpaidOther.length;
+  // 3. Unpaid Club Shop orders for my players, each order counted once.
+  const seenShop = new Set<string>();
+  const unpaidShopOrders = (merchOrders || []).filter((o) => {
+    if (!o || !myPlayerIds.has(o.playerId) || o.paymentStatus !== "Unpaid" || !(Number(o.price) > 0)) return false;
+    if (seenShop.has(o.id)) return false;
+    seenShop.add(o.id);
+    return true;
+  });
+  const shopDue = unpaidShopOrders.reduce((sum, o) => sum + Number(o.price), 0);
+
+  const totalDue = matchDue + otherFeeDue + shopDue;
+  const dueCount = billableMatchPayments.length + unpaidOther.length + unpaidShopOrders.length;
   const hasDues = dueCount > 0 && totalDue > 0;
 
   return {
@@ -89,7 +107,9 @@ export function calculatePlayerDues(
     hasDues,
     matchDue,
     otherFeeDue,
+    shopDue,
     billableMatchPayments,
     unpaidOtherFees: unpaidOther,
+    unpaidShopOrders,
   };
 }

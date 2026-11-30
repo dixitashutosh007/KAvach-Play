@@ -23,7 +23,7 @@ export function DuesAndRemindersTab({
   const [subTab, setSubTab] = useState<"dues_report" | "dues_table">("dues_report");
 
   // Dues Report State
-  const [dueType, setDueType] = useState<"all" | "matches" | "others" | "latefees">("all");
+  const [dueType, setDueType] = useState<"all" | "matches" | "others" | "latefees" | "shop">("all");
   const [searchPlayer, setSearchPlayer] = useState("");
   const [filterMatchId, setFilterMatchId] = useState("");
   const [selectedDues, setSelectedDues] = useState<Set<string>>(new Set());
@@ -127,6 +127,22 @@ export function DuesAndRemindersTab({
                   });
                 });
               });
+
+            // Unpaid Club Shop orders: the order itself is the due (merchOrders, no otherFees copy).
+            (store.merchOrders || [])
+              .filter((o: any) => o.playerId === p.id && o.paymentStatus === "Unpaid" && Number(o.price) > 0)
+              .forEach((o: any) => {
+                const qty = Number(o.quantity) > 1 ? ` ×${o.quantity}` : "";
+                allDues.push({
+                  uid: `shop_${o.id}`,
+                  type: "shop",
+                  amount: Number(o.price),
+                  desc: `Shop: ${o.merchName}${qty}`,
+                  groupKey: `shop_${o.merchId}`,
+                  groupTitle: `Club Shop: ${o.merchName}`,
+                  player: p,
+                });
+              });
          });
 
          const filteredDues = allDues.filter(d => {
@@ -134,6 +150,7 @@ export function DuesAndRemindersTab({
             if (dueType === "matches" && d.type !== "match") return false;
             if (dueType === "others" && d.type !== "other") return false;
             if (dueType === "latefees" && !d.isLateFee) return false;
+            if (dueType === "shop" && d.type !== "shop") return false;
             if (filterMatchId && d.groupKey !== `match_${filterMatchId}`) return false;
             if (searchPlayer && !d.player.name.toLowerCase().includes(searchPlayer.toLowerCase())) return false;
             return true;
@@ -350,6 +367,7 @@ export function DuesAndRemindersTab({
                     <option value="matches">Match Fees Only</option>
                     <option value="others">Other Fees Only</option>
                     <option value="latefees">Late Fees Only</option>
+                    <option value="shop">Club Shop Only</option>
                  </select>
                  <input
                    type="text"
@@ -541,7 +559,7 @@ function DuesTableView({ store, isSuperAdmin }: { store: any; isSuperAdmin?: boo
   const [searchPlayer, setSearchPlayer] = useState("");
   const [payModal, setPayModal] = useState<{
     uid: string;
-    type: "match" | "other";
+    type: "match" | "other" | "shop";
     playerId: string;
     matchId?: string;
     playerName: string;
@@ -560,7 +578,7 @@ function DuesTableView({ store, isSuperAdmin }: { store: any; isSuperAdmin?: boo
   const allDues = useMemo(() => {
     const dues: {
       uid: string;
-      type: "match" | "other";
+      type: "match" | "other" | "shop";
       playerName: string;
       playerId: string;
       matchId?: string;
@@ -632,9 +650,23 @@ function DuesTableView({ store, isSuperAdmin }: { store: any; isSuperAdmin?: boo
             });
           });
         });
+
+      // Unpaid Club Shop orders (merchOrders is the due; collected in Club → Shop → Orders).
+      (store.merchOrders || [])
+        .filter((o: any) => o.playerId === p.id && o.paymentStatus === "Unpaid" && Number(o.price) > 0)
+        .forEach((o: any) => {
+          dues.push({
+            uid: `shop_${o.id}`,
+            type: "shop",
+            playerName: p.name,
+            playerId: p.id,
+            amount: Number(o.price),
+            desc: `Shop: ${o.merchName}${Number(o.quantity) > 1 ? ` ×${o.quantity}` : ""}`,
+          });
+        });
     });
     return dues;
-  }, [store.players, store.payments, store.otherFees, store.matches]);
+  }, [store.players, store.payments, store.otherFees, store.matches, store.merchOrders]);
 
   const filtered = useMemo(() => {
     let list = allDues.filter((d) => d.amount > 0);
@@ -713,8 +745,8 @@ function DuesTableView({ store, isSuperAdmin }: { store: any; isSuperAdmin?: boo
                 <span className="text-right text-sm font-mono tabular-nums text-rose-700">₹{d.amount}</span>
                 <div className="min-w-0">
                   <span className="text-xs sm:text-sm text-text-secondary truncate block" title={d.desc}>{d.desc}</span>
-                  <span className={`text-[9px] font-bold uppercase tracking-widest ${d.isLateFee ? "text-orange-700" : d.type === "match" ? "text-blue-700" : "text-amber-700"}`}>
-                    {d.isLateFee ? "Late Fee" : d.type === "match" ? "Match Fee" : "Other Fee"}
+                  <span className={`text-[9px] font-bold uppercase tracking-widest ${d.isLateFee ? "text-orange-700" : d.type === "match" ? "text-blue-700" : d.type === "shop" ? "text-rose-700" : "text-amber-700"}`}>
+                    {d.isLateFee ? "Late Fee" : d.type === "match" ? "Match Fee" : d.type === "shop" ? "Club Shop" : "Other Fee"}
                   </span>
                 </div>
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-1.5">
@@ -727,12 +759,17 @@ function DuesTableView({ store, isSuperAdmin }: { store: any; isSuperAdmin?: boo
                       Exempt
                     </button>
                   )}
+                  {d.type === "shop" ? (
+                    // Shop cash is recorded through the audited Shop route (Club / Super Admin).
+                    <span data-testid="dues-shop-collect-hint" className="text-[10px] text-text-muted text-right leading-tight">Collect in Club → Shop</span>
+                  ) : (
                   <button
                     onClick={() => setPayModal(d)}
                     className="min-h-[32px] bg-accent/20 hover:bg-accent/30 text-accent font-bold text-[10px] uppercase tracking-widest px-2 sm:px-3 py-1.5 rounded-lg transition whitespace-nowrap cursor-pointer"
                   >
                     Mark Paid
                   </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -855,7 +892,7 @@ function MarkPaidModal({
 }: {
   due: {
     uid: string;
-    type: "match" | "other";
+    type: "match" | "other" | "shop";
     playerId: string;
     matchId?: string;
     playerName: string;
@@ -873,6 +910,8 @@ function MarkPaidModal({
   const [saving, setSaving] = useState(false);
 
   const handleConfirm = async () => {
+    // Never settle a Club Shop order here (it is not an otherFees record).
+    if (due.type === "shop") return onClose();
     if (!selectedMethod) return;
     setSaving(true);
     try {

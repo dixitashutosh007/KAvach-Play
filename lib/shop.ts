@@ -175,3 +175,29 @@ export function toMillis(v: any): number {
   const t = new Date(v).getTime();
   return Number.isFinite(t) ? t : 0;
 }
+
+/**
+ * Payment-in-progress check (F-04). A My Dues checkout creates a razorpayIntents document
+ * { type: "finance_dues", playerId, status: "pending", createdAt, items: [{ type: "merch", merchId: <order id> }] }.
+ * Intents never expire on their own, so "in progress" = still pending AND started recently.
+ * If an admin settles, deletes or re-prices the order meanwhile, the captured payment can no
+ * longer be applied by the webhook (it is recorded for Finance reconciliation and refund).
+ */
+export const PENDING_PAYMENT_WINDOW_MS = 30 * 60 * 1000;
+
+export function pendingPaymentForOrder(
+  intents: { id: string; data: any }[],
+  orderId: string,
+  nowMs: number,
+): { intentId: string; startedAtMs: number } | null {
+  let best: { intentId: string; startedAtMs: number } | null = null;
+  for (const { id, data } of intents) {
+    if (!data || data.status !== "pending") continue;
+    const items = Array.isArray(data.items) ? data.items : [];
+    if (!items.some((i: any) => i?.type === "merch" && i?.merchId === orderId)) continue;
+    const startedAtMs = toMillis(data.createdAt);
+    if (!startedAtMs || nowMs - startedAtMs > PENDING_PAYMENT_WINDOW_MS || startedAtMs > nowMs + 60_000) continue;
+    if (!best || startedAtMs > best.startedAtMs) best = { intentId: id, startedAtMs };
+  }
+  return best;
+}

@@ -2,7 +2,7 @@ import type { Firestore } from "firebase-admin/firestore";
 import { calculatePlayerDues } from "./player-dues.ts";
 import { classifyMatchPayment } from "./match-finance.ts";
 import { isMatchBillable } from "./matchBillable.ts";
-import type { Match, MatchPayment, OtherFee, Player } from "./types.ts";
+import type { Match, MatchPayment, MerchOrder, OtherFee, Player } from "./types.ts";
 
 export interface AuthorizedReminderPayload {
   ok: true;
@@ -66,11 +66,13 @@ export async function resolveAuthorizedDueReminder(
   const pid = playerId.trim();
   const mid = hasMatchId ? String(matchId).trim() : null;
 
-  const [playerSnap, paymentsSnap, otherFeesSnap, appConfigSnap] = await Promise.all([
+  const [playerSnap, paymentsSnap, otherFeesSnap, appConfigSnap, merchOrdersSnap] = await Promise.all([
     db.collection("players").doc(pid).get(),
     db.collection("payments").where("playerId", "==", pid).get(),
     db.collection("otherFees").where("playerId", "==", pid).get(),
     db.collection("appConfig").doc("default").get(),
+    // Unpaid Club Shop orders are dues too (merchOrders is their source of truth).
+    db.collection("merchOrders").where("playerId", "==", pid).get(),
   ]);
 
   if (!playerSnap.exists) {
@@ -84,6 +86,7 @@ export async function resolveAuthorizedDueReminder(
 
   const playerPayments = paymentsSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as MatchPayment[];
   const playerOtherFees = otherFeesSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as OtherFee[];
+  const playerMerchOrders = (merchOrdersSnap?.docs || []).map((d: any) => ({ id: d.id, ...(d.data() as any) })) as MerchOrder[];
 
   let resolvedAmount = 0;
   let duesText = "";
@@ -138,7 +141,7 @@ export async function resolveAuthorizedDueReminder(
       .filter((s) => s.exists)
       .map((s) => ({ id: s.id, ...(s.data() as any) })) as Match[];
 
-    const dues = calculatePlayerDues([player], playerPayments, matches, playerOtherFees);
+    const dues = calculatePlayerDues([player], playerPayments, matches, playerOtherFees, playerMerchOrders);
     if (!dues.hasDues || dues.totalDue <= 0) {
       return { ok: false, status: 400, error: "Player has no verified outstanding dues." };
     }
@@ -147,6 +150,7 @@ export async function resolveAuthorizedDueReminder(
     const duesParts = [
       ...dues.billableMatchPayments.map((item) => `vs ${item.match.opponent || "Match"} (₹${item.fee})`),
       ...dues.unpaidOtherFees.map((f) => `${f.title || "Fee"} (₹${f.amount})`),
+      ...dues.unpaidShopOrders.map((o) => `Shop: ${o.merchName || "Item"} (₹${o.price})`),
     ];
     duesText = duesParts.join(", ") || `₹${resolvedAmount} pending`;
   }

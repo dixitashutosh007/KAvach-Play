@@ -48,7 +48,8 @@ describe("Player: Shop is an on-demand Club facility", () => {
   });
   it("the Shop screen loads the catalogue and the player's own orders (also for Payments and Profile history)", () => {
     const page = src("app/page.tsx");
-    assert.match(page, /const MERCH_TABS = new Set\(\["club", "shop", "finance", "profile"\]\);/);
+    // "home" (F-03): the Home Total Due card counts unpaid Shop orders.
+    assert.match(page, /const MERCH_TABS = new Set\(\["home", "club", "shop", "finance", "profile"\]\);/);
     assert.match(page, /const MERCH_CATALOG_TABS = new Set\(\["club", "shop"\]\);/);
     assert.match(page, /store\.ensureMerchOrders\?\.\(playerScope\)/);
     assert.match(src("hooks/useStore.ts"), /playerIdFilter \? query\(base, where\("playerId", "==", playerIdFilter\)\) : base/);

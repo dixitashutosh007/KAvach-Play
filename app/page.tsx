@@ -464,7 +464,8 @@ export default function Home() {
   const STATS_TABS = new Set(["club"]); // Home no longer shows the performance summary
   // Shop orders: admin Club (all orders); player Shop, Finance/Payments and Profile
   // payment history (own orders only, filtered by player id below).
-  const MERCH_TABS = new Set(["club", "shop", "finance", "profile"]);
+  // Home included: the Total Due card counts unpaid Shop orders (own orders only for players).
+  const MERCH_TABS = new Set(["home", "club", "shop", "finance", "profile"]);
   // "opinion"/"pulse" (player Polls & Pulse screens) need polls and responses;
   // before D-20 the player Polls screen loaded nothing (regression fixed here).
   const POLL_TABS = new Set(["club", "opinion", "pulse"]);
@@ -1036,6 +1037,7 @@ export default function Home() {
                     store.payments,
                     store.matches,
                     store.otherFees,
+                    store.merchOrders,
                   );
                   const dueValue = duesSummary.totalDue;
 

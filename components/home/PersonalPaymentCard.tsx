@@ -11,6 +11,7 @@ export function PersonalPaymentCard({
   onNavigateToPayments: () => void;
 }) {
   const { hasDues, totalDue, dueCount, billableMatchPayments, unpaidOtherFees } = duesSummary;
+  const unpaidShopOrders = duesSummary.unpaidShopOrders || [];
 
   return (
     <section
@@ -43,6 +44,8 @@ export function PersonalPaymentCard({
                   ` • ${billableMatchPayments.length} match fee${billableMatchPayments.length !== 1 ? "s" : ""}`}
                 {unpaidOtherFees.length > 0 &&
                   ` • ${unpaidOtherFees.length} fee${unpaidOtherFees.length !== 1 ? "s" : ""}`}
+                {unpaidShopOrders.length > 0 &&
+                  ` • ${unpaidShopOrders.length} shop order${unpaidShopOrders.length !== 1 ? "s" : ""}`}
               </p>
             </div>
           </div>

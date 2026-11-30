@@ -14,6 +14,7 @@ import { doc, getDoc } from "firebase/firestore";
 import { Loader2, Lock, Package, ShoppingBag, X } from "lucide-react";
 import { db } from "@/lib/firebase";
 import { authedFetch } from "@/lib/authed-fetch";
+import { loadRazorpayCheckout } from "@/lib/razorpay-checkout";
 import { waitForServerOrder, type ServerOrderReadResult } from "@/lib/merch-order-confirmation";
 import type { useStore } from "@/hooks/useStore";
 import { useAuth } from "@/components/AuthProvider";
@@ -35,6 +36,12 @@ import {
 } from "./shop-ui";
 
 type Store = ReturnType<typeof useStore>;
+
+/** authedFetch, or plain fetch for the local synthetic e2e session (same pattern as ClubShopPanel). */
+function shopFetch(url: string, init: RequestInit) {
+  const synthetic = process.env.NODE_ENV !== "production" && typeof window !== "undefined" && (window as any).__KAVACH_TEST_USER__ !== undefined;
+  return synthetic ? fetch(url, init) : authedFetch(url, init);
+}
 
 const PENDING_MESSAGE = "Payment received. Your order is being confirmed and will appear in My Orders shortly.";
 
@@ -279,6 +286,11 @@ function ProductSheet({
   const abortRef = useRef<AbortController | null>(null);
   // Stop waiting for the webhook-created order when the sheet unmounts.
   useEffect(() => () => abortRef.current?.abort(), []);
+  // Start loading Razorpay Checkout as soon as a paid product is opened (the Store may be opened
+  // directly, before any screen that used to load the script). One shared tag; see the loader.
+  useEffect(() => {
+    if (canOrder && Number(merch.basePrice) > 0) void loadRazorpayCheckout().catch(() => undefined);
+  }, [canOrder, merch.basePrice]);
 
   let price: ReturnType<typeof priceMerchSelection> | null = null;
   let priceError = "";
@@ -333,7 +345,16 @@ function ProductSheet({
         toast("Order placed.", "success");
         return onOrdered();
       }
-      const res = await authedFetch("/api/razorpay/order", {
+      // The checkout script must be ready BEFORE an order / payment reservation is created,
+      // so a failed load never leaves a reservation behind.
+      let Razorpay: any;
+      try {
+        Razorpay = await loadRazorpayCheckout();
+      } catch (e) {
+        setBusy(false);
+        return toast(e instanceof Error ? e.message : "Online payments couldn't load. Try again.", "error");
+      }
+      const res = await shopFetch("/api/razorpay/order", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ currency: "INR", intentData: { type: "merch_order", merchId: merch.id, orderPayload: details } }),
@@ -342,8 +363,7 @@ function ProductSheet({
       if (!res.ok) throw new Error(data?.error || "Could not start the payment.");
       const intentId = data?.intentId ?? data?.notes?.intentId;
       const key = data.keyId || store.appConfig?.razorpayKeyId || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID;
-      const Razorpay = (window as any).Razorpay;
-      if (!key || !Razorpay) throw new Error("Online payments are unavailable right now.");
+      if (!key) throw new Error("Online payments are unavailable right now.");
       const checkout = new Razorpay({
         key,
         amount: data.amount,

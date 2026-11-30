@@ -15,6 +15,10 @@
  *  { action: "delete", orderId, reason }               Unpaid/Failed orders with no gateway payment;
  *                                                      the full order is kept in the audit entry
  *
+ * markCashPaid, delete and amount-changing edits answer 409 { code: "PAYMENT_IN_PROGRESS" } while
+ * the player has a recent pending My Dues checkout for the order; resend with
+ * `confirmPendingPayment: true` to proceed (recorded in the audit entry).
+ *
  * Finance Admins are not Shop managers (D-22) and get 403 here; they keep read access.
  */
 import { NextResponse } from "next/server.js";
@@ -23,13 +27,17 @@ import { requireClubAdmin } from "../../../../../lib/server-auth.ts";
 import { getServerFirestore } from "../../../../../lib/server-db.ts";
 import { actorNameFor, writeServerAudit } from "../../../../../lib/server-audit.ts";
 import { isSafeId } from "../../../../../lib/weekend-ops-server.ts";
-import { ShopPriceError, fulfilmentLabel, isFulfilmentStatus, moqProgress, priceMerchSelection } from "../../../../../lib/shop.ts";
+import { ShopPriceError, fulfilmentLabel, isFulfilmentStatus, moqProgress, pendingPaymentForOrder, priceMerchSelection } from "../../../../../lib/shop.ts";
 
 class ActionError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  code?: string;
+  details?: Record<string, unknown>;
+  constructor(status: number, message: string, code?: string, details?: Record<string, unknown>) {
     super(message);
     this.status = status;
+    this.code = code;
+    this.details = details;
   }
 }
 
@@ -67,6 +75,26 @@ export async function POST(req: Request) {
           tx,
         );
 
+      // F-04: a player may be paying for this order in My Dues right now. Settling, deleting or
+      // re-pricing it would make that captured payment unappliable (refund needed), so refuse
+      // unless the admin explicitly confirms; the override is recorded in the audit entry.
+      const pendingPaymentGuard = async (what: string) => {
+        if (typeof o.playerId !== "string" || !o.playerId) return [] as { field: string; newValue: string }[];
+        const snap = await tx.get(db.collection("razorpayIntents").where("playerId", "==", o.playerId));
+        const pending = pendingPaymentForOrder(snap.docs.map((d) => ({ id: d.id, data: d.data() })), orderId, Date.now());
+        if (!pending) return [];
+        const mins = Math.max(1, Math.round((Date.now() - pending.startedAtMs) / 60000));
+        if (body?.confirmPendingPayment !== true) {
+          throw new ActionError(
+            409,
+            `${o.playerName || "The player"} started paying for this order online ${mins} min ago. If that payment completes after you ${what}, it can't be applied and must be refunded through Finance.`,
+            "PAYMENT_IN_PROGRESS",
+            { intentId: pending.intentId, startedAt: new Date(pending.startedAtMs).toISOString() },
+          );
+        }
+        return [{ field: "pendingOnlinePayment", newValue: `intent ${pending.intentId} started ${new Date(pending.startedAtMs).toISOString()}; admin proceeded` }];
+      };
+
       if (action === "fulfilment") {
         const next = body?.orderStatus;
         if (!isFulfilmentStatus(next)) throw new ActionError(400, "Choose a valid fulfilment status.");
@@ -86,6 +114,7 @@ export async function POST(req: Request) {
       if (action === "markCashPaid") {
         if (o.paymentStatus === "Paid") throw new ActionError(409, "This order is already paid.");
         if (hasGatewayPayment(o)) throw new ActionError(409, "This order has an online payment on record; reconcile it in Finance instead.");
+        const pendingChanges = await pendingPaymentGuard("record cash");
         const note = str(body?.note, 200) || "";
         // One MOQ rule (lib/shop.ts): reads first, then writes.
         const promote: any[] = [];
@@ -126,6 +155,7 @@ export async function POST(req: Request) {
           { field: "paymentStatus", oldValue: String(o.paymentStatus || "Unpaid"), newValue: "Paid" },
           { field: "paymentMethod", newValue: "cash" },
           { field: "cashCollectedBy", newValue: actorName },
+          ...pendingChanges,
         ]);
         return { changed: true, paymentStatus: "Paid" };
       }
@@ -179,6 +209,7 @@ export async function POST(req: Request) {
             if (o.paymentStatus === "Paid" || hasGatewayPayment(o)) {
               throw new ActionError(409, `That change would alter the amount (₹${o.price} → ₹${price.total}) of a paid order. Create a new order instead.`);
             }
+            changes.push(...(await pendingPaymentGuard("change the amount")));
             Object.assign(patch, {
               price: price.total,
               priceSnapshot: { unitPrice: price.unitPrice, quantity, totalAmount: price.total, currency: "INR" },
@@ -209,10 +240,12 @@ export async function POST(req: Request) {
         if (o.paymentStatus === "Paid" || hasGatewayPayment(o)) {
           throw new ActionError(409, "Paid orders are payment records and can't be deleted. Reverse the cash collection first, or refund an online payment through Finance.");
         }
+        const pendingChanges = await pendingPaymentGuard("delete it");
         tx.delete(ref);
         await audit(`Order ${label} (₹${o.price}, ${o.paymentStatus || "Unpaid"}) deleted by ${actorName}. Reason: ${reason}`, [
           { field: "order", oldValue: JSON.stringify({ ...o, createdAt: undefined, updatedAt: undefined }).slice(0, 4000), newValue: "(deleted)" },
           { field: "reason", newValue: reason },
+          ...pendingChanges,
         ]);
         return { changed: true, deleted: true };
       }
@@ -221,7 +254,10 @@ export async function POST(req: Request) {
     });
     return NextResponse.json({ ok: true, ...result });
   } catch (err: any) {
-    if (err instanceof ActionError || err instanceof ShopPriceError) {
+    if (err instanceof ActionError) {
+      return NextResponse.json({ error: err.message, ...(err.code ? { code: err.code } : {}), ...(err.details || {}) }, { status: err.status });
+    }
+    if (err instanceof ShopPriceError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
     console.error("[admin/shop/orders] failed:", err?.message || err);

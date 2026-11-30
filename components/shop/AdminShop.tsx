@@ -436,6 +436,32 @@ function DetailRow({ label, children }: { label: string; children: React.ReactNo
   );
 }
 
+/** The admin chose not to override a payment in progress: nothing was changed. */
+class NotChangedError extends Error {}
+
+/**
+ * F-04: run an order action; if the server reports the player is paying for this order online
+ * right now (PAYMENT_IN_PROGRESS), explain the risk and only proceed on explicit confirmation.
+ */
+async function withPaymentInProgressCheck(
+  confirm: ReturnType<typeof useConfirm>["confirm"],
+  call: (extra: Record<string, unknown>) => Promise<unknown>,
+) {
+  try {
+    return await call({});
+  } catch (e: any) {
+    if (e?.code !== "PAYMENT_IN_PROGRESS") throw e;
+    const ok = await confirm({
+      title: "Payment in progress",
+      message: `${e.message} Continue anyway?`,
+      confirmLabel: "Continue anyway",
+      destructive: true,
+    });
+    if (!ok) throw new NotChangedError("Nothing was changed. Wait for the payment, then check the order again.");
+    return await call({ confirmPendingPayment: true });
+  }
+}
+
 function OrderDetail({ store, order: o, merch, status, onDeleted }: { store: Store; order: MerchOrder; merch?: Merchandise; status: FulfilmentStatus; onDeleted: () => void }) {
   const { toast } = useToast();
   const { confirm } = useConfirm();
@@ -455,7 +481,7 @@ function OrderDetail({ store, order: o, merch, status, onDeleted }: { store: Sto
       toast(success, "success");
       return true;
     } catch (e) {
-      toast(e instanceof Error ? e.message : "Could not update the order.", "error");
+      toast(e instanceof Error ? e.message : "Could not update the order.", e instanceof NotChangedError ? "info" : "error");
       return false;
     } finally {
       setBusy(null);
@@ -542,7 +568,7 @@ function OrderDetail({ store, order: o, merch, status, onDeleted }: { store: Sto
               disabled={busy !== null}
               onClick={async () => {
                 if (await confirm({ title: "Cash collected?", message: `Record ${inr(o.price)} cash from ${o.playerName}, collected by you now. It leaves their dues.`, confirmLabel: "Record cash" }))
-                  await run("cash", () => store.shopOrderAction("markCashPaid", o.id), "Cash collection recorded.");
+                  await run("cash", () => withPaymentInProgressCheck(confirm, (extra) => store.shopOrderAction("markCashPaid", o.id, extra)), "Cash collection recorded.");
               }}
               className="flex min-h-[40px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-sm font-bold text-white disabled:opacity-50 cursor-pointer"
             >
@@ -615,7 +641,7 @@ function OrderDetail({ store, order: o, merch, status, onDeleted }: { store: Sto
               disabled={busy !== null}
               onClick={async () => {
                 const reason = askReason(`Delete ${o.playerName}'s unpaid order for ${o.merchName}? It also leaves their dues. Give a reason:`);
-                if (reason && (await run("delete", () => store.shopOrderAction("delete", o.id, { reason }), "Order deleted."))) onDeleted();
+                if (reason && (await run("delete", () => withPaymentInProgressCheck(confirm, (extra) => store.shopOrderAction("delete", o.id, { reason, ...extra })), "Order deleted."))) onDeleted();
               }}
               className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-red-300 px-3 text-sm font-bold text-red-700 disabled:opacity-50 cursor-pointer"
             >
@@ -632,6 +658,7 @@ function OrderDetail({ store, order: o, merch, status, onDeleted }: { store: Sto
 
 function EditOrderDialog({ store, order: o, merch, onClose }: { store: Store; order: MerchOrder; merch?: Merchandise; onClose: () => void }) {
   const { toast } = useToast();
+  const { confirm } = useConfirm();
   const [selections, setSelections] = useState<Record<string, string>>({ ...(o.customSelections || {}) });
   const [size, setSize] = useState(o.size || "");
   const [spec, setSpec] = useState(o.spec || "");
@@ -651,18 +678,21 @@ function EditOrderDialog({ store, order: o, merch, onClose }: { store: Store; or
   const save = async () => {
     setSaving(true);
     try {
-      await store.shopOrderAction("editDetails", o.id, {
-        size,
-        spec,
-        jerseyName: jerseyName.trim(),
-        jerseyNumber: jerseyNumber.trim(),
-        ...(merch && (merch.customFields?.length ?? 0) > 0 ? { customSelections: selections } : {}),
-        ...(quantity !== orderQuantity(o) ? { quantity } : {}),
-      });
+      await withPaymentInProgressCheck(confirm, (extra) =>
+        store.shopOrderAction("editDetails", o.id, {
+          size,
+          spec,
+          jerseyName: jerseyName.trim(),
+          jerseyNumber: jerseyNumber.trim(),
+          ...(merch && (merch.customFields?.length ?? 0) > 0 ? { customSelections: selections } : {}),
+          ...(quantity !== orderQuantity(o) ? { quantity } : {}),
+          ...extra,
+        }),
+      );
       toast("Order details saved.", "success");
       onClose();
     } catch (e) {
-      toast(e instanceof Error ? e.message : "Could not save.", "error");
+      toast(e instanceof Error ? e.message : "Could not save.", e instanceof NotChangedError ? "info" : "error");
     } finally {
       setSaving(false);
     }

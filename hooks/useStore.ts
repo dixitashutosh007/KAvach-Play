@@ -3126,7 +3126,10 @@ export function useStore(user: User | null, readOnly: boolean = false) {
       body: JSON.stringify({ ...extra, action, orderId }),
     });
     const json = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(json?.error || `Could not update the order (${res.status}).`);
+    if (!res.ok) {
+      // Keep the server's code (e.g. PAYMENT_IN_PROGRESS) so the UI can ask before overriding.
+      throw Object.assign(new Error(json?.error || `Could not update the order (${res.status}).`), { code: json?.code, details: json });
+    }
     return json as { ok: true; changed?: boolean };
   };
 

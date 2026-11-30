@@ -72,8 +72,8 @@ export function PlayerProfileHub({
   const player = resolvePlayerForUser(store.players, user?.uid, appUser);
   const myPlayers = useMemo(() => resolveMyPlayers(store.players, user?.uid, appUser), [store.players, user?.uid, appUser]);
   const dues = useMemo(
-    () => calculatePlayerDues(myPlayers, store.payments, store.matches, store.otherFees),
-    [myPlayers, store.payments, store.matches, store.otherFees],
+    () => calculatePlayerDues(myPlayers, store.payments, store.matches, store.otherFees, store.merchOrders),
+    [myPlayers, store.payments, store.matches, store.otherFees, store.merchOrders],
   );
   const myBadges = useMemo(() => (player ? store.badges.filter((b) => b.playerId === player.id) : []), [store.badges, player]);
 

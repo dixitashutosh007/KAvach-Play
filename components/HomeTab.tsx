@@ -106,8 +106,8 @@ export function HomeTab({
 
   // Authoritative personal dues calculation
   const duesSummary = useMemo(
-    () => calculatePlayerDues(myPlayers, payments, matches, store.otherFees),
-    [myPlayers, payments, matches, store.otherFees]
+    () => calculatePlayerDues(myPlayers, payments, matches, store.otherFees, store.merchOrders),
+    [myPlayers, payments, matches, store.otherFees, store.merchOrders]
   );
 
   // Upcoming matches (sorted by date/time ascending, filtered by player eligibility)
