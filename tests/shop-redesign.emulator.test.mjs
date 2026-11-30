@@ -397,11 +397,26 @@ describe("Shop redesign: orders, payments, fulfilment and audit (Firestore emula
     const ok = await up(png, "image/png", asClub(uid("a")));
     assert.equal(ok.status, 200, JSON.stringify(ok.json));
     assert.match(ok.json.url, /^https:\/\/firebasestorage\.googleapis\.com\//);
-    assert.match(saved[0].path, /^merchandise\/new\/[0-9a-f-]+\.png$/);
+    assert.match(saved[0].path, /^merchandise\/[A-Za-z0-9_-]+\/new\/[0-9a-f-]+\.png$/, "per-environment folder (database id) in the shared bucket");
     assert.equal((await up(Buffer.from("<svg onload=alert(1)>"), "image/png", asClub(uid("a")))).status, 415, "content is sniffed, not trusted");
     assert.equal((await up(Buffer.concat([png, Buffer.alloc(5 * 1024 * 1024)]), "image/png", asClub(uid("a")))).status, 413);
     assert.equal((await up(png, "image/png", asFinance(uid("f")))).status, 403);
     assert.equal((await up(png, "image/png", asPlayer(uid("p")))).status, 403);
     assert.equal(saved.length, 1);
+
+    // The project has no Storage bucket yet (GCS 404): say so instead of "Try again".
+    setUploader({ bucket: { file: () => ({ save: async () => { throw Object.assign(new Error("The specified bucket does not exist."), { code: 404 }); } }) }, downloadUrl: async () => "" });
+    const missing = await up(png, "image/png", asClub(uid("a")));
+    assert.equal(missing.status, 503);
+    assert.equal(missing.json.code, "STORAGE_NOT_SET_UP");
+    assert.match(missing.json.error, /Storage → Get started/);
+    // Service account without Storage access.
+    setUploader({ bucket: { file: () => ({ save: async () => { throw Object.assign(new Error("caller does not have storage.objects.create access"), { code: 403 }); } }) }, downloadUrl: async () => "" });
+    assert.equal((await up(png, "image/png", asClub(uid("a")))).json.code, "STORAGE_PERMISSION");
+    // Anything else stays the generic retry message.
+    setUploader({ bucket: { file: () => ({ save: async () => { throw new Error("socket hang up"); } }) }, downloadUrl: async () => "" });
+    const other = await up(png, "image/png", asClub(uid("a")));
+    assert.equal(other.status, 502);
+    assert.equal(other.json.code, "STORAGE_UPLOAD_FAILED");
   });
 });
