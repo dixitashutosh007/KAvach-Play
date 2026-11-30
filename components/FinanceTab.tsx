@@ -8,6 +8,10 @@
  */
 import { isLateFeeExemption, isRecordedLateFee } from "@/lib/payment-decision";
 import { authedFetch } from "@/lib/authed-fetch";
+import { doc, getDoc } from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import { waitForServerOrder } from "@/lib/merch-order-confirmation";
+import { makeItemsPaidReader, PAYMENT_PENDING_MESSAGE, type PayableItem } from "@/lib/payment-confirmation";
 import { isMatchBillable } from "@/lib/matchBillable";
 import {
   summarizeMatchFinance,
@@ -228,6 +232,10 @@ export function PlayerFinanceView({
   });
 
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
+  // After Razorpay reports success we wait for the webhook-confirmed result (never write it).
+  const [isConfirmingPayment, setIsConfirmingPayment] = useState(false);
+  const confirmAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => confirmAbortRef.current?.abort(), []);
 
   useEffect(() => {
     // Dynamically load Razorpay SDK
@@ -349,85 +357,79 @@ export function PlayerFinanceView({
         name: "Kavach Play",
         description: `Payment for ${selectedDues.length} dues`,
         order_id: data.id,
-        handler: async function (response: any) {
+        // The Razorpay webhook records the payment (server-verified). The browser never marks
+        // dues Paid itself (the rules refuse it); it waits until the items read as Paid.
+        handler: async function () {
+          const intentId = data?.intentId ?? data?.notes?.intentId;
+          const paidDuesDetails = duesToPay.map((due) => `${due.title} (₹${due.amount})`);
+          const items: PayableItem[] = duesToPay.map((due): PayableItem => {
+            if (due.rawId.startsWith("latefee_")) return { kind: "lateFee" };
+            if (due.type === "match" && due.matchId) return { kind: "match", matchId: due.matchId, paymentId: due.rawId };
+            if (due.type === "merch") return { kind: "merch", orderId: due.rawId };
+            return { kind: "other", playerId: due.playerId || mePlayer?.id || "", feeId: due.rawId };
+          });
+          setSelectedDues([]);
+          confirmAbortRef.current?.abort();
+          const controller = new AbortController();
+          confirmAbortRef.current = controller;
+          setIsConfirmingPayment(true);
+          const readDoc = async (path: string) => {
+            const snap = await getDoc(doc(db, path));
+            return snap.exists() ? (snap.data() as Record<string, any>) : null;
+          };
+          const result = await waitForServerOrder(makeItemsPaidReader(readDoc, items), intentId, { signal: controller.signal });
+          if (confirmAbortRef.current === controller) confirmAbortRef.current = null;
+          setIsConfirmingPayment(false);
+          if (result.status === "cancelled") return;
+          if (result.status === "confirmed") toast("Payment successful. Your dues are updated.", "success");
+          else toast(PAYMENT_PENDING_MESSAGE, "info");
+
           try {
-            const updates = [];
-            const paidDuesDetails = [];
-            for (const dueId of selectedDues) {
-              const due = dues.find((d) => d.id === dueId);
-              if (due) {
-                paidDuesDetails.push(`${due.title} (₹${due.amount})`);
-                if (due.rawId.startsWith("latefee_")) {
-                  // Late fees are created and marked Paid server-side by the webhook
-                } else if (due.type === "match" && due.matchId) {
-                  updates.push(
-                    store.updatePaymentStatus(due.rawId, "Paid", due.matchId, undefined, "razorpay"),
-                  );
-                } else if (due.type === "other" && mePlayer) {
-                  updates.push(
-                    store.updateOtherFeeStatus(mePlayer.id, due.rawId, "Paid", "razorpay"),
-                  );
-                }
-                // Shop orders (due.type === "merch") are marked Paid only by the Razorpay
-                // webhook (server-verified); the browser never writes merchOrders.
-              }
+            const playerEmail = appUser?.email || mePlayer?.email;
+            const adminUsers = store.appUsers.filter((u) => u.role === "admin" || u.isFinanceAdmin);
+            const adminEmails = adminUsers.map((u) => u.email).filter(Boolean);
+
+            const playerName = appUser?.name || mePlayer?.name || "A player";
+            const amountDetail = `₹${totalAmountDue}`;
+            const duesText = paidDuesDetails.join(", ");
+
+            if (playerEmail) {
+              const welcomeTemplate = store.appConfig?.emailTemplates?.payment_success || {
+                subject: "Receipt: Payment of {{amount}} Received",
+                body: "Hi {{playerName}},\n\nWe have received your payment of {{amount}} for: {{duesText}}.\n\nThank you for your timely payment!\n\nBest regards,\n{{clubName}} Admin Team"
+              };
+              const renderTpl = (txt: string) => {
+                return txt
+                  .replace(/{{clubName}}/g, store.appConfig?.clubName || "Kavach Play")
+                  .replace(/{{playerName}}/g, playerName)
+                  .replace(/{{amount}}/g, amountDetail)
+                  .replace(/{{duesText}}/g, duesText)
+                  .replace(/{{link}}/g, `${window.location.origin}/pay/${mePlayer?.id || "profile"}`);
+              };
+              await authedFetch("/api/email/send", {
+                method: "POST",
+                body: JSON.stringify({
+                  to: [playerEmail],
+                  subject: renderTpl(welcomeTemplate.subject),
+                  text: renderTpl(welcomeTemplate.body),
+                  config: store.appConfig,
+                })
+              });
             }
-            await Promise.all(updates);
-            setSelectedDues([]);
-            toast("Payment Successful!", "success");
 
-            try {
-              const playerEmail = appUser?.email || mePlayer?.email;
-              const adminUsers = store.appUsers.filter((u) => u.role === "admin" || u.isFinanceAdmin);
-              const adminEmails = adminUsers.map((u) => u.email).filter(Boolean);
-              
-              const playerName = appUser?.name || mePlayer?.name || "A player";
-              const amountDetail = `₹${totalAmountDue}`;
-              const duesText = paidDuesDetails.join(", ");
-
-              if (playerEmail) {
-                const welcomeTemplate = store.appConfig?.emailTemplates?.payment_success || {
-                  subject: "Receipt: Payment of {{amount}} Received",
-                  body: "Hi {{playerName}},\n\nWe have received your payment of {{amount}} for: {{duesText}}.\n\nThank you for your timely payment!\n\nBest regards,\n{{clubName}} Admin Team"
-                };
-                const renderTpl = (txt: string) => {
-                  return txt
-                    .replace(/{{clubName}}/g, store.appConfig?.clubName || "Kavach Play")
-                    .replace(/{{playerName}}/g, playerName)
-                    .replace(/{{amount}}/g, amountDetail)
-                    .replace(/{{duesText}}/g, duesText)
-                    .replace(/{{link}}/g, `${window.location.origin}/pay/${mePlayer?.id || "profile"}`);
-                };
-                await authedFetch("/api/email/send", {
-                  method: "POST",
-                  body: JSON.stringify({
-                    to: [playerEmail],
-                    subject: renderTpl(welcomeTemplate.subject),
-                    text: renderTpl(welcomeTemplate.body),
-                    config: store.appConfig,
-                  })
-                });
-              }
-
-              if (adminEmails.length > 0) {
-                await authedFetch("/api/email/send", {
-                  method: "POST",
-                  body: JSON.stringify({
-                    to: adminEmails,
-                    subject: `Payment Received from ${playerName}`,
-                    text: `Player ${playerName} has successfully paid ${amountDetail} for the following dues: ${duesText}.`,
-                    config: store.appConfig,
-                  })
-                });
-              }
-            } catch (emailErr) {
-              console.error("Failed to send payment emails", emailErr);
+            if (adminEmails.length > 0) {
+              await authedFetch("/api/email/send", {
+                method: "POST",
+                body: JSON.stringify({
+                  to: adminEmails,
+                  subject: `Payment Received from ${playerName}`,
+                  text: `Player ${playerName} has successfully paid ${amountDetail} for the following dues: ${duesText}.`,
+                  config: store.appConfig,
+                })
+              });
             }
-          } catch (err) {
-            console.error("Failed to update status", err);
-            toast(
-              "Payment successful but status update failed. Please contact admin.",
-            "error");
+          } catch (emailErr) {
+            console.error("Failed to send payment emails", emailErr);
           }
         },
         prefill: {
@@ -441,28 +443,9 @@ export function PlayerFinanceView({
       };
 
       const paymentObject = new (window as any).Razorpay(options);
-      paymentObject.on("payment.failed", async function (response: any) {
+      // A failed attempt leaves the dues unpaid; nothing to write (the player can retry).
+      paymentObject.on("payment.failed", function (response: any) {
         toast("Payment failed: " + response.error.description, "error");
-        try {
-          const updates = [];
-          for (const dueId of selectedDues) {
-            const due = dues.find((d) => d.id === dueId);
-            if (due) {
-              if (due.type === "match" && due.matchId) {
-                updates.push(
-                  store.updatePaymentStatus(due.rawId, "Failed", due.matchId),
-                );
-              } else if (due.type === "other" && mePlayer) {
-                updates.push(
-                  store.updateOtherFeeStatus(mePlayer.id, due.rawId, "Failed"),
-                );
-              }
-            }
-          }
-          await Promise.all(updates);
-        } catch (e) {
-          console.error("Failed to notify admin of payment failure");
-        }
       });
       paymentObject.open();
     } catch (err: any) {
@@ -580,11 +563,11 @@ export function PlayerFinanceView({
             )}
           </div>
           <button
-            disabled={isProcessingPayment || selectedDues.length === 0}
+            disabled={isProcessingPayment || isConfirmingPayment || selectedDues.length === 0}
             onClick={handlePay}
             className={`px-6 py-2.5 rounded-lg font-bold text-sm shadow-[0_4px_12px_rgba(213,31,67,0.2)] transition flex items-center gap-2 ${selectedDues.length > 0 ? "bg-accent text-text-accent hover:bg-accent/90" : "bg-surface-hover text-text-primary/30 cursor-not-allowed"}`}
           >
-            {isProcessingPayment ? "Processing..." : "Pay Now"}{" "}
+            {isConfirmingPayment ? "Confirming payment…" : isProcessingPayment ? "Processing..." : "Pay Now"}{" "}
             <ChevronRight className="w-4 h-4" />
           </button>
         </div>

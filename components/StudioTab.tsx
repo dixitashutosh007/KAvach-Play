@@ -9,6 +9,10 @@
 import { useState, useEffect } from "react";
 import { useStore } from "@/hooks/useStore";
 import { authedFetch } from "@/lib/authed-fetch";
+import { doc, getDoc } from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import { waitForServerOrder } from "@/lib/merch-order-confirmation";
+import { makeStudioRenewalReader, PAYMENT_PENDING_MESSAGE } from "@/lib/payment-confirmation";
 import { useAuth } from "./AuthProvider";
 import {
   Video,
@@ -111,58 +115,28 @@ export function StudioTab({ store }: { store: ReturnType<typeof useStore> }) {
         name: "Kavach Play",
         description: `Studio Subscription - ${plan.name}`,
         order_id: data.id,
-        handler: function (response: any) {
-          // Expiry date extension and subscription history are handled
-          // server-side by the Razorpay webhook to avoid a dual-write race
-          // that could double the subscription duration.
-          const updates = [];
-
-          const getTodayStr = () => {
-            const d = new Date();
-            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        // The Razorpay webhook extends the membership (expiry date and history) server-side; the
+        // browser never writes membership fields itself (the rules refuse them). It waits until
+        // the expiry date it can read has moved.
+        handler: async function () {
+          const intentId = data?.intentId ?? data?.notes?.intentId;
+          const path = appUser?.id ? `appUsers/${appUser.id}` : player?.id ? `players/${player.id}` : null;
+          const before = appUser?.id
+            ? ((appUser as any).studioExpiryDate ?? (appUser as any).studioEndDate ?? null)
+            : ((player as any)?.studioExpiryDate ?? (player as any)?.studioEndDate ?? null);
+          if (!path) {
+            toast(PAYMENT_PENDING_MESSAGE, "info");
+            return;
+          }
+          setLoadingPlanId(plan.id);
+          const readDoc = async (p: string) => {
+            const snap = await getDoc(doc(db, p));
+            return snap.exists() ? (snap.data() as Record<string, any>) : null;
           };
-          const todayStr = getTodayStr();
-          const startDateToUse =
-            player?.studioStartDate || appUser?.studioStartDate || todayStr;
-
-          if (appUser?.id) {
-            updates.push(
-              store.updateAppUserProfile(appUser.id, {
-                isStudioMember: true,
-                studioPlan: plan.id,
-                studioStartDate: startDateToUse,
-                lastPaidDate: todayStr,
-                lastPaidAmount: plan.fee,
-              }),
-            );
-          }
-          if (player?.id) {
-            updates.push(
-              store.updatePlayer(player.id, {
-                isStudioMember: true,
-                studioPlan: plan.id,
-                studioStartDate: startDateToUse,
-                lastPaidDate: todayStr,
-                lastPaidAmount: plan.fee,
-              }),
-            );
-          }
-
-          Promise.all(updates)
-            .then(async () => {
-              if (player && player.id) {
-                const { createNotification } = await import("@/lib/notifications");
-                createNotification(player.id, "Payment Successful", `Your subscription for ${plan.name} was successful.`, "in_app");
-                createNotification("admin", "Studio Subscription Purchased", `${player.name} purchased ${plan.name}.`, "in_app");
-              }
-              toast("Payment Successful! Your subscription has been active.", "success");
-            })
-            .catch((err) => {
-              console.error("Failed to update profile", err);
-              toast(
-                "Payment successful but profile update failed. Please contact admin.",
-              "error");
-            });
+          const result = await waitForServerOrder(makeStudioRenewalReader(readDoc, path, before), intentId);
+          setLoadingPlanId(null);
+          if (result.status === "confirmed") toast("Payment successful. Your Studio membership is active.", "success");
+          else toast(PAYMENT_PENDING_MESSAGE, "info");
         },
         prefill: {
           name: appUser?.name || player?.name || "Kavach Player",

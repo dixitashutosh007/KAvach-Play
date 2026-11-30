@@ -47,7 +47,10 @@ import {
   orderBy,
   query,
   setDoc,
+  getDoc,
 } from "firebase/firestore";
+import { waitForServerOrder } from "@/lib/merch-order-confirmation";
+import { makeItemsPaidReader, PAYMENT_PENDING_MESSAGE } from "@/lib/payment-confirmation";
 import { handleFirestoreError, OperationType } from "@/lib/errorHandling";
 import { GroundsTab } from "./GroundsTab";
 import { TournamentsTab } from "./TournamentsTab";
@@ -2256,6 +2259,10 @@ export function MatchPayments({
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
+  // After Razorpay reports success we wait for the webhook-confirmed result (never write it).
+  const [isConfirmingPayment, setIsConfirmingPayment] = useState(false);
+  const confirmAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => confirmAbortRef.current?.abort(), []);
   const [feePayerPicker, setFeePayerPicker] = useState<{ paymentId: string; playerName: string; fee: number; search: string } | null>(null);
 
   useEffect(() => {
@@ -2346,20 +2353,30 @@ export function MatchPayments({
           ? `Match Fee ₹${baseFee} + Late Fee ₹${myLateFeeTotal} for ${match.opponent}`
           : `Payment for Match Fee against ${match.opponent}`,
         order_id: data.id,
-        handler: async function (response: any) {
-          try {
-            await store.updatePaymentStatus(myPayment.id, "Paid", match.id, undefined, "razorpay");
-            // Late fees are created and marked Paid server-side by the webhook
-            toast("Payment Successful!", "success");
-            setIsProcessingPayment(false);
-            if (typeof onBack === 'function') onBack();
-          } catch (err) {
-            console.error("Failed to update status", err);
-            toast(
-              "Payment successful but status update failed. Please contact admin.",
-            "error");
-            setIsProcessingPayment(false);
-          }
+        // The Razorpay webhook records the payment (and any late fee). The browser never marks
+        // the fee Paid itself (the rules refuse it); it waits until the row reads as Paid.
+        handler: async function () {
+          const intentId = data?.intentId ?? data?.notes?.intentId;
+          setIsProcessingPayment(false);
+          confirmAbortRef.current?.abort();
+          const controller = new AbortController();
+          confirmAbortRef.current = controller;
+          setIsConfirmingPayment(true);
+          const readDoc = async (path: string) => {
+            const snap = await getDoc(doc(db, path));
+            return snap.exists() ? (snap.data() as Record<string, any>) : null;
+          };
+          const result = await waitForServerOrder(
+            makeItemsPaidReader(readDoc, [{ kind: "match", matchId: match.id, paymentId: myPayment.id }]),
+            intentId,
+            { signal: controller.signal },
+          );
+          if (confirmAbortRef.current === controller) confirmAbortRef.current = null;
+          setIsConfirmingPayment(false);
+          if (result.status === "cancelled") return;
+          if (result.status === "confirmed") toast("Payment successful.", "success");
+          else toast(PAYMENT_PENDING_MESSAGE, "info");
+          if (typeof onBack === 'function') onBack();
         },
         prefill: {
           name: appUser?.name || mePlayer?.name || "Player",
@@ -2379,14 +2396,10 @@ export function MatchPayments({
       };
 
       const paymentObject = new (window as any).Razorpay(options);
-      paymentObject.on("payment.failed", async function (response: any) {
+      // A failed attempt leaves the fee unpaid; nothing to write (the player can retry).
+      paymentObject.on("payment.failed", function (response: any) {
         setIsProcessingPayment(false);
         toast("Payment failed: " + response.error.description, "error");
-        try {
-          await store.updatePaymentStatus(myPayment.id, "Failed", match.id);
-        } catch (e) {
-          console.error("Could not notify admin of failure");
-        }
         if (typeof onBack === 'function') onBack();
       });
       paymentObject.open();
@@ -2785,11 +2798,11 @@ export function MatchPayments({
                 </p>
               )}
               <button
-                disabled={isProcessingPayment}
+                disabled={isProcessingPayment || isConfirmingPayment}
                 onClick={handlePaySecure}
                 className="w-full bg-accent text-text-accent font-bold py-3 rounded-lg hover:bg-accent/90 disabled:opacity-50 transition shadow-lg flex items-center justify-center gap-2"
               >
-                {isProcessingPayment ? "Processing..." : `Pay ₹${totalFee} Securely`}
+                {isConfirmingPayment ? "Confirming payment…" : isProcessingPayment ? "Processing..." : `Pay ₹${totalFee} Securely`}
               </button>
               <p className="text-[10px] text-text-muted uppercase tracking-widest">
                 Settle your dues before the match
